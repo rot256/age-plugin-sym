@@ -287,3 +287,16 @@ func TestReadPassphraseShortReads(t *testing.T) {
 		t.Fatalf("short reads: got %q, %v", p.b, err)
 	}
 }
+
+func TestPassphraseSourceChoice(t *testing.T) {
+	usePassphrase(t, testPassphrase)
+	t.Setenv(keychainServiceEnv, "age-plugin-sym-test-both")
+	if _, err := readPassphrase(); err == nil {
+		t.Error("both sources set: accepted")
+	}
+	t.Setenv(keychainServiceEnv, "")
+	t.Setenv(passphraseFileEnv, "")
+	if _, err := readPassphrase(); err == nil {
+		t.Error("no source set: accepted")
+	}
+}

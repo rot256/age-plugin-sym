@@ -24,6 +24,9 @@ const (
 	stanzaType = "sym"
 	// passphraseFileEnv names the file holding the passphrase (one line).
 	passphraseFileEnv = "AGE_PLUGIN_SYM_PASSPHRASE_FILE"
+	// keychainServiceEnv names the macOS keychain item (its service) holding
+	// the passphrase instead; exactly one of the two must be set.
+	keychainServiceEnv = "AGE_PLUGIN_SYM_KEYCHAIN_SERVICE"
 	// minPassphraseLen rejects an empty or truncated passphrase file; the
 	// generated passphrase is 32 random bytes, base64 (44 characters).
 	minPassphraseLen = 32
@@ -78,13 +81,28 @@ type passphrase struct{ b []byte }
 
 func (p passphrase) wipe() { clear(p.b) }
 
-// readPassphrase reads the passphrase file named by passphraseFileEnv: one
-// line, a single trailing newline stripped.
+// readPassphrase reads the passphrase from the keychain item named by
+// keychainServiceEnv or the file named by passphraseFileEnv, whichever is set.
 func readPassphrase() (passphrase, error) {
-	path := os.Getenv(passphraseFileEnv)
-	if path == "" {
-		return passphrase{}, fmt.Errorf("%s is not set", passphraseFileEnv)
+	service, path := os.Getenv(keychainServiceEnv), os.Getenv(passphraseFileEnv)
+	switch {
+	case service != "" && path != "":
+		return passphrase{}, fmt.Errorf("set one of %s and %s, not both", keychainServiceEnv, passphraseFileEnv)
+	case service != "":
+		raw, err := keychainRead(service)
+		if err != nil {
+			return passphrase{}, err
+		}
+		return newPassphrase(raw)
+	case path != "":
+		return readPassphraseFile(path)
 	}
+	return passphrase{}, fmt.Errorf("set %s or %s", keychainServiceEnv, passphraseFileEnv)
+}
+
+// readPassphraseFile reads a passphrase file: one line, a single trailing
+// newline stripped.
+func readPassphraseFile(path string) (passphrase, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return passphrase{}, fmt.Errorf("passphrase file: %w", err)

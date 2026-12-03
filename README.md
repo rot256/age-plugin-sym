@@ -18,8 +18,12 @@ The key-encryption key is 256-bit; the end-to-end bound is age's 16-byte file ke
 
 ## Use
 
-- Passphrase: one line in the file named by `AGE_PLUGIN_SYM_PASSPHRASE_FILE`, 32 to 1024 bytes (the repo's is `.secret-key`, 32 random bytes in base64, gitignored, kept in the password manager).
+- Passphrase: one line of 32 to 1024 bytes, used as is (the repo's: 32 random bytes in base64, also in the password manager).
+  From the macOS login keychain item named by `AGE_PLUGIN_SYM_KEYCHAIN_SERVICE` (the repo's: `infra-sops-sym`), or from the file named by `AGE_PLUGIN_SYM_PASSPHRASE_FILE`; exactly one may be set.
+- Keychain: `age-plugin-sym keychain-store SERVICE < file` creates the item from the plugin itself, so its access list trusts only this binary.
+  Any other program (`security`, scripts, agents running as the user) gets the "wants to access your keychain" dialog instead of the secret.
+  The binary is ad-hoc signed and the access list names its code hash: after a rebuild that changes it, macOS asks once for the new binary (Always Allow).
 - `age-plugin-sym recipient`: the recipient for `.sops.yaml`.
 - `age-plugin-sym identity`: the identity sops needs to call the plugin (`SOPS_AGE_KEY`); no secret in it.
 - Install: `just sym-plugin` (`go install` into `~/go/bin`).
-- Test: `go test ./...` (real Argon2i parameters; one test builds the binary and drives it through age's plugin client).
+- Test: `go test ./...` (real Argon2i parameters; one test builds the binary and drives it through age's plugin client); `AGE_PLUGIN_SYM_KEYCHAIN_TEST=1` adds a round trip through a temporary login keychain item.
