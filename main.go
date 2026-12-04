@@ -1,6 +1,10 @@
+// Command age-plugin-sym is the age plugin for the symmetric recipient of
+// package sym: it reads the passphrase from a file or the macOS keychain and
+// speaks age's plugin protocol. README.md describes the format.
 package main
 
 import (
+	"bytes"
 	"crypto/subtle"
 	"errors"
 	"fmt"
@@ -11,6 +15,7 @@ import (
 
 	"filippo.io/age"
 	"filippo.io/age/plugin"
+	"github.com/rot256/age-plugin-sym/sym"
 )
 
 const usage = `age-plugin-sym: a symmetric age recipient (passphrase in the keychain item
@@ -33,7 +38,7 @@ func main() {
 		}
 		return
 	}
-	p, err := plugin.New(pluginName)
+	p, err := plugin.New(sym.PluginName)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -47,9 +52,9 @@ var errUsage = errors.New("usage")
 func command(args []string) error {
 	switch {
 	case len(args) == 1 && args[0] == "recipient":
-		fmt.Println(plugin.EncodeRecipient(pluginName, recipientData))
+		fmt.Println(plugin.EncodeRecipient(sym.PluginName, []byte(sym.RecipientData)))
 	case len(args) == 1 && args[0] == "identity":
-		fmt.Println(plugin.EncodeIdentity(pluginName, recipientData))
+		fmt.Println(plugin.EncodeIdentity(sym.PluginName, []byte(sym.RecipientData)))
 	case len(args) == 2 && args[0] == "keychain-store":
 		return keychainStoreFrom(args[1], os.Stdin)
 	default:
@@ -59,20 +64,53 @@ func command(args []string) error {
 	return nil
 }
 
+// recipient reads the passphrase for every wrap: the recipient string holds
+// no secret, and the passphrase is in memory only while it is used.
+type recipient struct{}
+
+func newRecipient(data []byte) (*recipient, error) {
+	if string(data) != sym.RecipientData {
+		return nil, errors.New("unsupported sym recipient")
+	}
+	return &recipient{}, nil
+}
+
+func (r *recipient) Wrap(fileKey []byte) ([]*age.Stanza, error) {
+	s, _, err := r.WrapWithLabels(fileKey)
+	return s, err
+}
+
+func (r *recipient) WrapWithLabels(fileKey []byte) ([]*age.Stanza, []string, error) {
+	p, err := readPassphrase()
+	if err != nil {
+		return nil, nil, err
+	}
+	defer p.Wipe()
+	return sym.NewRecipient(p).WrapWithLabels(fileKey)
+}
+
+func newIdentity(data []byte) (*sym.Identity, error) {
+	if string(data) != sym.RecipientData {
+		return nil, errors.New("unsupported sym identity")
+	}
+	return sym.NewIdentityFunc(readPassphrase), nil
+}
+
 // keychainStoreFrom validates the passphrase on r, creates the keychain item
 // (this binary becomes its only trusted application) and reads it back.
 func keychainStoreFrom(service string, r io.Reader) error {
-	buf := make([]byte, maxPassphraseLen+2)
-	defer clear(buf)
-	n, err := io.ReadFull(r, buf)
-	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
-		return err
-	}
-	p, err := newPassphrase(buf[:n])
+	raw, err := readSecret(r)
 	if err != nil {
 		return err
 	}
-	if err := keychainStore(service, p.b); err != nil {
+	p, err := sym.NewPassphrase(raw)
+	if err != nil {
+		return err
+	}
+	defer p.Wipe()
+	// the passphrase as validated: p keeps this very line of raw
+	line := bytes.TrimSuffix(raw, []byte("\n"))
+	if err := keychainStore(service, line); err != nil {
 		return err
 	}
 	back, err := keychainRead(service)
@@ -80,7 +118,7 @@ func keychainStoreFrom(service string, r io.Reader) error {
 		return fmt.Errorf("stored, but reading it back failed: %w", err)
 	}
 	defer clear(back)
-	if subtle.ConstantTimeCompare(back, p.b) != 1 {
+	if subtle.ConstantTimeCompare(back, line) != 1 {
 		return errors.New("stored, but it reads back different")
 	}
 	fmt.Fprintf(os.Stderr, "stored in the login keychain as %q (only this binary may read it)\n", service)

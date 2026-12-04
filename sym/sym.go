@@ -1,15 +1,16 @@
-// Package main is age-plugin-sym: a symmetric age recipient, so a sops key
-// group can depend on a passphrase alone (a post-quantum hedge: no public-key
-// assumption, ML-KEM included). README.md describes the construction.
-package main
+// Package sym is a symmetric age recipient: Argon2i and ChaCha20-Poly1305
+// wrap the age file key under a passphrase, so a sops key group can depend on
+// a passphrase alone (a post-quantum hedge: no public-key assumption, ML-KEM
+// included).
+//
+// The age-plugin-sym binary is this package behind age's plugin protocol;
+// the stanzas are the same, so a file written by either opens with the other.
+package sym
 
 import (
-	"bytes"
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"io"
-	"os"
 
 	"filippo.io/age"
 	"golang.org/x/crypto/argon2"
@@ -17,21 +18,17 @@ import (
 )
 
 const (
-	// pluginName is the age plugin name: recipients are age1sym1...,
+	// PluginName is the age plugin name: recipients are age1sym1...,
 	// identities AGE-PLUGIN-SYM-1..., the binary age-plugin-sym.
-	pluginName = "sym"
-	// stanzaType names this plugin's recipient stanzas in an age header.
-	stanzaType = "sym"
-	// passphraseFileEnv names the file holding the passphrase (one line).
-	passphraseFileEnv = "AGE_PLUGIN_SYM_PASSPHRASE_FILE"
-	// keychainServiceEnv names the macOS keychain item (its service) holding
-	// the passphrase instead; exactly one of the two must be set.
-	keychainServiceEnv = "AGE_PLUGIN_SYM_KEYCHAIN_SERVICE"
-	// minPassphraseLen rejects an empty or truncated passphrase file; the
-	// generated passphrase is 32 random bytes, base64 (44 characters).
-	minPassphraseLen = 32
-	// maxPassphraseLen bounds what is read from the passphrase file.
-	maxPassphraseLen = 1024
+	PluginName = "sym"
+	// StanzaType names sym stanzas in an age header.
+	StanzaType = "sym"
+	// RecipientData is the payload of the plugin's recipient and identity
+	// strings: the version byte. Neither carries a secret.
+	RecipientData = "\x01"
+)
+
+const (
 	// fileKeyLen is age's file key size; anything else is not an age file key.
 	fileKeyLen = 16
 	// saltLen: a fresh random salt per stanza makes every key-encryption key
@@ -52,7 +49,7 @@ var version1 = version{
 	// 64 MiB, as RFC 9106's second recommended option, with one pass more
 	// than its t=3, as Argon2i resists time-memory tradeoffs less than
 	// Argon2id; the passphrase is 256 random bits, so this is margin, not
-	// what security rests on (decided 2026-12-03)
+	// what security rests on
 	kdfMemoryKiB: 64 * 1024,
 	kdfThreads:   4,
 	// the AEAD's associated data: binds the version and purpose
@@ -70,70 +67,7 @@ type version struct {
 	wrapDomain   string
 }
 
-// recipientData is the payload of the recipient and identity strings: the
-// version byte. They carry no secret; the passphrase comes from the file.
-var recipientData = []byte{1}
-
 var errMalformedStanza = errors.New("malformed sym stanza")
-
-// passphrase is the secret; clear it with wipe when done.
-type passphrase struct{ b []byte }
-
-func (p passphrase) wipe() { clear(p.b) }
-
-// readPassphrase reads the passphrase from the keychain item named by
-// keychainServiceEnv or the file named by passphraseFileEnv, whichever is set.
-func readPassphrase() (passphrase, error) {
-	service, path := os.Getenv(keychainServiceEnv), os.Getenv(passphraseFileEnv)
-	switch {
-	case service != "" && path != "":
-		return passphrase{}, fmt.Errorf("set one of %s and %s, not both", keychainServiceEnv, passphraseFileEnv)
-	case service != "":
-		raw, err := keychainRead(service)
-		if err != nil {
-			return passphrase{}, err
-		}
-		return newPassphrase(raw)
-	case path != "":
-		return readPassphraseFile(path)
-	}
-	return passphrase{}, fmt.Errorf("set %s or %s", keychainServiceEnv, passphraseFileEnv)
-}
-
-// readPassphraseFile reads a passphrase file: one line, a single trailing
-// newline stripped.
-func readPassphraseFile(path string) (passphrase, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return passphrase{}, fmt.Errorf("passphrase file: %w", err)
-	}
-	defer f.Close()
-	// fixed buffer, no growth (a reallocation would leave copies behind):
-	// room for the longest passphrase, its newline and one byte more, so an
-	// oversized file is seen as such; ReadFull keeps reading short reads
-	// (pipes, FUSE) instead of taking the first chunk as the whole line
-	buf := make([]byte, maxPassphraseLen+2)
-	n, err := io.ReadFull(f, buf)
-	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
-		clear(buf)
-		return passphrase{}, fmt.Errorf("passphrase file: %w", err)
-	}
-	return newPassphrase(buf[:n])
-}
-
-// newPassphrase validates raw passphrase file contents.
-func newPassphrase(raw []byte) (passphrase, error) {
-	b := bytes.TrimSuffix(raw, []byte("\n"))
-	if len(b) < minPassphraseLen || len(b) > maxPassphraseLen {
-		clear(raw)
-		return passphrase{}, fmt.Errorf("passphrase must be %d to %d bytes", minPassphraseLen, maxPassphraseLen)
-	}
-	if bytes.ContainsAny(b, "\r\n") {
-		clear(raw)
-		return passphrase{}, errors.New("passphrase must be a single line")
-	}
-	return passphrase{b: b}, nil
-}
 
 // salt is a stanza's random salt.
 type salt [saltLen]byte
@@ -167,17 +101,34 @@ func parseStanza(s *age.Stanza) (wrappedKey, error) {
 	return w, nil
 }
 
+// symStanzas parses the sym stanzas among stanzas; one malformed sym stanza
+// fails the whole header.
+func symStanzas(stanzas []*age.Stanza) ([]wrappedKey, error) {
+	var ours []wrappedKey
+	for _, s := range stanzas {
+		if s.Type != StanzaType {
+			continue
+		}
+		w, err := parseStanza(s)
+		if err != nil {
+			return nil, err
+		}
+		ours = append(ours, w)
+	}
+	return ours, nil
+}
+
 func (w wrappedKey) stanza() *age.Stanza {
 	body := make([]byte, 0, bodyLen)
 	body = append(body, w.v.id)
 	body = append(body, w.salt[:]...)
 	body = append(body, w.sealed[:]...)
-	return &age.Stanza{Type: stanzaType, Args: []string{}, Body: body}
+	return &age.Stanza{Type: StanzaType, Args: []string{}, Body: body}
 }
 
 // kek derives the single-use key-encryption key: Argon2i(passphrase, salt).
-func (v version) kek(p passphrase, s salt) []byte {
-	return argon2.Key(p.b, s[:], v.kdfTime, v.kdfMemoryKiB, v.kdfThreads, chacha20poly1305.KeySize)
+func (v version) kek(secret []byte, s salt) []byte {
+	return argon2.Key(secret, s[:], v.kdfTime, v.kdfMemoryKiB, v.kdfThreads, chacha20poly1305.KeySize)
 }
 
 // associatedData binds the version's purpose to the ciphertext (the salt is
@@ -188,22 +139,22 @@ func (v version) associatedData() []byte { return []byte(v.wrapDomain) }
 // since each stanza draws a fresh salt.
 var zeroNonce [chacha20poly1305.NonceSize]byte
 
-func wrap(v version, p passphrase, fileKey []byte) (*age.Stanza, error) {
+func wrap(v version, secret, fileKey []byte) (*age.Stanza, error) {
 	var s salt
 	if _, err := rand.Read(s[:]); err != nil {
 		return nil, err
 	}
-	return wrapWithSalt(v, p, fileKey, s)
+	return wrapWithSalt(v, secret, fileKey, s)
 }
 
 // wrapWithSalt is wrap with the salt given; only wrap (fresh random salt)
 // and the known-answer test call it.
-func wrapWithSalt(v version, p passphrase, fileKey []byte, s salt) (*age.Stanza, error) {
+func wrapWithSalt(v version, secret, fileKey []byte, s salt) (*age.Stanza, error) {
 	if len(fileKey) != fileKeyLen {
 		return nil, fmt.Errorf("file key must be %d bytes", fileKeyLen)
 	}
 	w := wrappedKey{v: v, salt: s}
-	kek := v.kek(p, w.salt)
+	kek := v.kek(secret, w.salt)
 	defer clear(kek)
 	aead, err := chacha20poly1305.New(kek)
 	if err != nil {
@@ -216,8 +167,8 @@ func wrapWithSalt(v version, p passphrase, fileKey []byte, s salt) (*age.Stanza,
 // unwrap returns the file key, or an error wrapping age.ErrIncorrectIdentity
 // when the passphrase does not open the stanza (one error for every
 // authentication failure).
-func unwrap(p passphrase, w wrappedKey) ([]byte, error) {
-	kek := w.v.kek(p, w.salt)
+func unwrap(secret []byte, w wrappedKey) ([]byte, error) {
+	kek := w.v.kek(secret, w.salt)
 	defer clear(kek)
 	aead, err := chacha20poly1305.New(kek)
 	if err != nil {
@@ -230,15 +181,16 @@ func unwrap(p passphrase, w wrappedKey) ([]byte, error) {
 	return fileKey, nil
 }
 
-// Recipient wraps file keys under the passphrase.
-type Recipient struct{}
+// Recipient wraps file keys under a passphrase. Its stanzas carry the
+// "postquantum" label (see age.RecipientWithLabels), so age lets it share a
+// file only with other post-quantum recipients.
+type Recipient struct{ p *Passphrase }
 
-func newRecipient(data []byte) (*Recipient, error) {
-	if !bytes.Equal(data, recipientData) {
-		return nil, errors.New("unsupported sym recipient")
-	}
-	return &Recipient{}, nil
-}
+var _ age.RecipientWithLabels = (*Recipient)(nil)
+
+// NewRecipient returns a recipient that wraps under p. The caller keeps p
+// and wipes it once done with the recipient.
+func NewRecipient(p *Passphrase) *Recipient { return &Recipient{p: p} }
 
 func (r *Recipient) Wrap(fileKey []byte) ([]*age.Stanza, error) {
 	s, _, err := r.WrapWithLabels(fileKey)
@@ -246,50 +198,58 @@ func (r *Recipient) Wrap(fileKey []byte) ([]*age.Stanza, error) {
 }
 
 func (r *Recipient) WrapWithLabels(fileKey []byte) ([]*age.Stanza, []string, error) {
-	p, err := readPassphrase()
+	secret, err := r.p.secret()
 	if err != nil {
 		return nil, nil, err
 	}
-	defer p.wipe()
-	s, err := wrap(version1, p, fileKey)
+	s, err := wrap(version1, secret, fileKey)
 	if err != nil {
 		return nil, nil, err
 	}
 	return []*age.Stanza{s}, []string{postQuantumLabel}, nil
 }
 
-// Identity unwraps sym stanzas with the passphrase.
-type Identity struct{}
+// Identity unwraps sym stanzas with a passphrase.
+type Identity struct {
+	p   *Passphrase
+	get func() (*Passphrase, error)
+}
 
-func newIdentity(data []byte) (*Identity, error) {
-	if !bytes.Equal(data, recipientData) {
-		return nil, errors.New("unsupported sym identity")
-	}
-	return &Identity{}, nil
+var _ age.Identity = (*Identity)(nil)
+
+// NewIdentity returns an identity that unwraps with p. The caller keeps p
+// and wipes it once done with the identity.
+func NewIdentity(p *Passphrase) *Identity { return &Identity{p: p} }
+
+// NewIdentityFunc returns an identity that calls get only when a header has
+// sym stanzas, all well-formed, and wipes the passphrase after the unwrap.
+// A header without sym stanzas, or with a malformed one, never reaches the
+// passphrase source (a keychain prompt, say).
+func NewIdentityFunc(get func() (*Passphrase, error)) *Identity {
+	return &Identity{get: get}
 }
 
 func (i *Identity) Unwrap(stanzas []*age.Stanza) ([]byte, error) {
-	var ours []wrappedKey
-	for _, s := range stanzas {
-		if s.Type != stanzaType {
-			continue
-		}
-		w, err := parseStanza(s)
-		if err != nil {
-			return nil, err
-		}
-		ours = append(ours, w)
+	ours, err := symStanzas(stanzas)
+	if err != nil {
+		return nil, err
 	}
 	if len(ours) == 0 {
 		return nil, age.ErrIncorrectIdentity
 	}
-	p, err := readPassphrase()
+	p := i.p
+	if i.get != nil {
+		if p, err = i.get(); err != nil {
+			return nil, err
+		}
+		defer p.Wipe()
+	}
+	secret, err := p.secret()
 	if err != nil {
 		return nil, err
 	}
-	defer p.wipe()
 	for _, w := range ours {
-		if fileKey, err := unwrap(p, w); err == nil {
+		if fileKey, err := unwrap(secret, w); err == nil {
 			return fileKey, nil
 		}
 	}

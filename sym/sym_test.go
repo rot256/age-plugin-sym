@@ -1,18 +1,13 @@
-package main
+package sym
 
 import (
 	"bytes"
 	"encoding/hex"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
-	"time"
 
 	"filippo.io/age"
-	"filippo.io/age/plugin"
 )
 
 const (
@@ -22,19 +17,9 @@ const (
 
 var testFileKey = []byte("YELLOW SUBMARINE")
 
-// usePassphrase points passphraseFileEnv at a file holding contents.
-func usePassphrase(t *testing.T, contents string) {
+func mustPassphrase(t *testing.T, s string) *Passphrase {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "passphrase")
-	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(passphraseFileEnv, path)
-}
-
-func mustPassphrase(t *testing.T, s string) passphrase {
-	t.Helper()
-	p, err := newPassphrase([]byte(s))
+	p, err := NewPassphrase([]byte(s))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,12 +28,7 @@ func mustPassphrase(t *testing.T, s string) passphrase {
 
 func mustWrap(t *testing.T, passphrase string) *age.Stanza {
 	t.Helper()
-	usePassphrase(t, passphrase+"\n")
-	r, err := newRecipient(recipientData)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stanzas, labels, err := r.WrapWithLabels(testFileKey)
+	stanzas, labels, err := NewRecipient(mustPassphrase(t, passphrase)).WrapWithLabels(testFileKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,17 +40,21 @@ func mustWrap(t *testing.T, passphrase string) *age.Stanza {
 
 func unwrapWith(t *testing.T, passphrase string, stanzas ...*age.Stanza) ([]byte, error) {
 	t.Helper()
-	usePassphrase(t, passphrase)
-	id, err := newIdentity(recipientData)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return id.Unwrap(stanzas)
+	return NewIdentity(mustPassphrase(t, passphrase)).Unwrap(stanzas)
+}
+
+// noPassphrase is an identity whose passphrase source fails the test: what
+// it unwraps must be decided before the passphrase is needed.
+func noPassphrase(t *testing.T) *Identity {
+	return NewIdentityFunc(func() (*Passphrase, error) {
+		t.Error("passphrase read")
+		return nil, errors.New("passphrase read")
+	})
 }
 
 func TestRoundTrip(t *testing.T) {
 	s := mustWrap(t, testPassphrase)
-	if s.Type != stanzaType || len(s.Args) != 0 || len(s.Body) != bodyLen || s.Body[0] != version1.id {
+	if s.Type != StanzaType || len(s.Args) != 0 || len(s.Body) != bodyLen || s.Body[0] != version1.id {
 		t.Fatalf("unexpected stanza: type %q args %q body %d bytes", s.Type, s.Args, len(s.Body))
 	}
 	got, err := unwrapWith(t, testPassphrase, s)
@@ -79,6 +63,31 @@ func TestRoundTrip(t *testing.T) {
 	}
 	if !bytes.Equal(got, testFileKey) {
 		t.Fatal("file key differs after the round trip")
+	}
+}
+
+// The passphrase source is called once per unwrap, and its passphrase is
+// wiped afterwards.
+func TestIdentityFunc(t *testing.T) {
+	s := mustWrap(t, testPassphrase)
+	var got []*Passphrase
+	id := NewIdentityFunc(func() (*Passphrase, error) {
+		p := mustPassphrase(t, testPassphrase)
+		got = append(got, p)
+		return p, nil
+	})
+	for range 2 {
+		if fileKey, err := id.Unwrap([]*age.Stanza{s}); err != nil || !bytes.Equal(fileKey, testFileKey) {
+			t.Fatalf("unwrap: %v", err)
+		}
+	}
+	if len(got) != 2 {
+		t.Fatalf("passphrase source called %d times, want 2", len(got))
+	}
+	for _, p := range got {
+		if _, err := p.secret(); err == nil {
+			t.Fatal("passphrase not wiped after the unwrap")
+		}
 	}
 }
 
@@ -116,12 +125,12 @@ func TestMalformedStanza(t *testing.T) {
 	good[0] = version1.id
 	withVersion := func(v byte) []byte { b := bytes.Clone(good); b[0] = v; return b }
 	cases := map[string]*age.Stanza{
-		"unknown version 0": {Type: stanzaType, Body: withVersion(0)},
-		"unknown version 2": {Type: stanzaType, Body: withVersion(2)},
-		"short body":        {Type: stanzaType, Body: good[:bodyLen-1]},
-		"long body":         {Type: stanzaType, Body: append(bytes.Clone(good), 0)},
-		"empty body":        {Type: stanzaType, Body: nil},
-		"has args":          {Type: stanzaType, Args: []string{"v1"}, Body: good},
+		"unknown version 0": {Type: StanzaType, Body: withVersion(0)},
+		"unknown version 2": {Type: StanzaType, Body: withVersion(2)},
+		"short body":        {Type: StanzaType, Body: good[:bodyLen-1]},
+		"long body":         {Type: StanzaType, Body: append(bytes.Clone(good), 0)},
+		"empty body":        {Type: StanzaType, Body: nil},
+		"has args":          {Type: StanzaType, Args: []string{"v1"}, Body: good},
 	}
 	for name, s := range cases {
 		if _, err := parseStanza(s); !errors.Is(err, errMalformedStanza) {
@@ -132,7 +141,7 @@ func TestMalformedStanza(t *testing.T) {
 
 func TestOtherStanzaTypes(t *testing.T) {
 	other := &age.Stanza{Type: "X25519", Args: []string{"x"}, Body: make([]byte, 32)}
-	if _, err := unwrapWith(t, testPassphrase, other); !errors.Is(err, age.ErrIncorrectIdentity) {
+	if _, err := noPassphrase(t).Unwrap([]*age.Stanza{other}); !errors.Is(err, age.ErrIncorrectIdentity) {
 		t.Fatalf("no sym stanza: got %v, want ErrIncorrectIdentity", err)
 	}
 	s := mustWrap(t, testPassphrase)
@@ -148,14 +157,14 @@ func TestOtherStanzaTypes(t *testing.T) {
 // 66d9bc8cce11b22eb6690d9360e0f3069718291c0b1226148ca2090ebd551808.
 const knownAnswerSealedV1 = "0a1caec40f630024e06b480a46269497b0a42d3d3bffcb9390261de4709b082d"
 
-// The v1 encoding is frozen: this vector must never change. A change in
+// The v1 encoding is fixed: this vector must never change. A change in
 // parameters, domain string or layout is a new version.
 func TestKnownAnswerV1(t *testing.T) {
 	var s salt
 	for i := range s {
 		s[i] = byte(i)
 	}
-	stanza, err := wrapWithSalt(version1, mustPassphrase(t, testPassphrase), testFileKey, s)
+	stanza, err := wrapWithSalt(version1, []byte(testPassphrase), testFileKey, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,43 +174,77 @@ func TestKnownAnswerV1(t *testing.T) {
 	if got := hex.EncodeToString(stanza.Body); got != want {
 		t.Fatalf("v1 body changed:\n got %s\nwant %s", got, want)
 	}
+	if fileKey, err := unwrapWith(t, testPassphrase, stanza); err != nil || !bytes.Equal(fileKey, testFileKey) {
+		t.Fatalf("known answer does not unwrap: %v", err)
+	}
 }
 
-func TestPassphraseFile(t *testing.T) {
-	long := strings.Repeat("a", minPassphraseLen)
-	if _, err := newPassphrase([]byte(long + "\n")); err != nil {
+func TestNewPassphrase(t *testing.T) {
+	long := strings.Repeat("a", MinPassphraseLen)
+	if _, err := NewPassphrase([]byte(long + "\n")); err != nil {
 		t.Errorf("one trailing newline: %v", err)
+	}
+	if _, err := NewPassphrase([]byte(strings.Repeat("a", MaxPassphraseLen))); err != nil {
+		t.Errorf("longest passphrase: %v", err)
 	}
 	for name, raw := range map[string]string{
 		"empty":         "",
 		"too short":     long[1:],
-		"too long":      strings.Repeat("a", maxPassphraseLen+1),
+		"too long":      strings.Repeat("a", MaxPassphraseLen+1),
 		"two lines":     long + "\n" + long,
 		"carriage ret.": long + "\r",
 		"two newlines":  long + "\n\n",
 	} {
-		if _, err := newPassphrase([]byte(raw)); err == nil {
+		b := []byte(raw)
+		if _, err := NewPassphrase(b); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
-	}
-	t.Setenv(passphraseFileEnv, "")
-	if _, err := readPassphrase(); err == nil {
-		t.Error("unset passphrase file accepted")
+		if bytes.ContainsFunc(b, func(r rune) bool { return r != 0 }) {
+			t.Errorf("%s: rejected input not cleared", name)
+		}
 	}
 }
 
-func TestRecipientAndIdentityStrings(t *testing.T) {
-	if r := plugin.EncodeRecipient(pluginName, recipientData); !strings.HasPrefix(r, "age1sym1") {
-		t.Errorf("recipient %q", r)
+// The trailing newline is not part of the passphrase.
+func TestPassphraseNewline(t *testing.T) {
+	s := mustWrap(t, testPassphrase+"\n")
+	if _, err := unwrapWith(t, testPassphrase, s); err != nil {
+		t.Fatal(err)
 	}
-	if i := plugin.EncodeIdentity(pluginName, recipientData); !strings.HasPrefix(i, "AGE-PLUGIN-SYM-1") {
-		t.Errorf("identity %q", i)
+}
+
+// Wipe clears the caller's buffer, and a wiped (or zero) passphrase is an
+// error rather than an empty secret.
+func TestWipe(t *testing.T) {
+	raw := []byte(testPassphrase + "\n")
+	p, err := NewPassphrase(raw)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := newRecipient([]byte{2}); err == nil {
-		t.Error("unknown recipient version accepted")
+	s := mustWrap(t, testPassphrase)
+	p.Wipe()
+	if !bytes.Equal(raw[:len(testPassphrase)], make([]byte, len(testPassphrase))) {
+		t.Error("Wipe left the passphrase in the caller's buffer")
 	}
-	if _, err := newIdentity(nil); err == nil {
-		t.Error("empty identity accepted")
+	if _, err := NewRecipient(p).Wrap(testFileKey); !errors.Is(err, errNoPassphrase) {
+		t.Errorf("wrap with a wiped passphrase: got %v", err)
+	}
+	if _, err := NewIdentity(p).Unwrap([]*age.Stanza{s}); !errors.Is(err, errNoPassphrase) {
+		t.Errorf("unwrap with a wiped passphrase: got %v", err)
+	}
+	if _, err := (&Recipient{}).Wrap(testFileKey); !errors.Is(err, errNoPassphrase) {
+		t.Errorf("zero Recipient: got %v", err)
+	}
+	if _, err := (&Identity{}).Unwrap([]*age.Stanza{s}); !errors.Is(err, errNoPassphrase) {
+		t.Errorf("zero Identity: got %v", err)
+	}
+	var nilPassphrase *Passphrase
+	nilPassphrase.Wipe()
+}
+
+func TestWrongFileKeyLength(t *testing.T) {
+	if _, err := NewRecipient(mustPassphrase(t, testPassphrase)).Wrap(testFileKey[1:]); err == nil {
+		t.Fatal("15-byte file key accepted")
 	}
 }
 
@@ -219,84 +262,11 @@ func TestTwoSymStanzasWrongFirst(t *testing.T) {
 // is rejected before the passphrase is read (so before the KDF runs).
 func TestMalformedNextToValid(t *testing.T) {
 	right := mustWrap(t, testPassphrase)
-	malformed := &age.Stanza{Type: stanzaType, Body: []byte{version1.id}}
-	t.Setenv(passphraseFileEnv, "")
-	id, err := newIdentity(recipientData)
-	if err != nil {
-		t.Fatal(err)
-	}
+	malformed := &age.Stanza{Type: StanzaType, Body: []byte{version1.id}}
+	id := noPassphrase(t)
 	for _, order := range [][]*age.Stanza{{malformed, right}, {right, malformed}} {
 		if _, err := id.Unwrap(order); !errors.Is(err, errMalformedStanza) {
-			t.Fatalf("got %v, want errMalformedStanza (before any passphrase read)", err)
+			t.Fatalf("got %v, want errMalformedStanza", err)
 		}
-	}
-}
-
-func TestReadPassphraseFile(t *testing.T) {
-	long := strings.Repeat("a", minPassphraseLen)
-
-	usePassphrase(t, long)
-	if p, err := readPassphrase(); err != nil || string(p.b) != long {
-		t.Errorf("no trailing newline: %v", err)
-	}
-	usePassphrase(t, strings.Repeat("a", maxPassphraseLen+1)+"\n")
-	if _, err := readPassphrase(); err == nil {
-		t.Error("oversized file accepted")
-	}
-	usePassphrase(t, strings.Repeat("a", 10*maxPassphraseLen))
-	if _, err := readPassphrase(); err == nil {
-		t.Error("much larger file accepted")
-	}
-	t.Setenv(passphraseFileEnv, filepath.Join(t.TempDir(), "missing"))
-	if _, err := readPassphrase(); err == nil {
-		t.Error("missing file accepted")
-	}
-}
-
-// A pipe delivers the passphrase in pieces: all of it must be read, not the
-// first piece (which is already long enough to pass the length check).
-func TestReadPassphraseShortReads(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "fifo")
-	if err := syscall.Mkfifo(path, 0o600); err != nil {
-		t.Skip("no fifo:", err)
-	}
-	t.Setenv(passphraseFileEnv, path)
-	want := testPassphrase + "-and-a-longer-tail"
-	done := make(chan error, 1)
-	go func() {
-		f, err := os.OpenFile(path, os.O_WRONLY, 0)
-		if err != nil {
-			done <- err
-			return
-		}
-		defer f.Close()
-		half := minPassphraseLen + 1
-		if _, err := f.WriteString(want[:half]); err != nil {
-			done <- err
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
-		_, err = f.WriteString(want[half:] + "\n")
-		done <- err
-	}()
-	p, err := readPassphrase()
-	if werr := <-done; werr != nil {
-		t.Fatal(werr)
-	}
-	if err != nil || string(p.b) != want {
-		t.Fatalf("short reads: got %q, %v", p.b, err)
-	}
-}
-
-func TestPassphraseSourceChoice(t *testing.T) {
-	usePassphrase(t, testPassphrase)
-	t.Setenv(keychainServiceEnv, "age-plugin-sym-test-both")
-	if _, err := readPassphrase(); err == nil {
-		t.Error("both sources set: accepted")
-	}
-	t.Setenv(keychainServiceEnv, "")
-	t.Setenv(passphraseFileEnv, "")
-	if _, err := readPassphrase(); err == nil {
-		t.Error("no source set: accepted")
 	}
 }
