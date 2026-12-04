@@ -71,3 +71,49 @@ func TestPluginProtocol(t *testing.T) {
 		t.Fatal("mixed with an X25519 recipient")
 	}
 }
+
+// The plugin binary opens the golden files in sym/testdata/v1, which pin what
+// earlier releases wrote.
+func TestPluginGoldenFiles(t *testing.T) {
+	bin := t.TempDir()
+	build := exec.Command("go", "build", "-o", filepath.Join(bin, "age-plugin-"+sym.PluginName), ".")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	ui := &plugin.ClientUI{
+		DisplayMessage: func(name, message string) error { t.Log(name, message); return nil },
+	}
+	id, err := plugin.NewIdentity(plugin.EncodeIdentity(sym.PluginName, []byte(sym.RecipientData)), ui)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := filepath.Glob(filepath.Join("sym", "testdata", "v1", "*.age"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no golden files: %v", err)
+	}
+	for _, path := range files {
+		base := path[:len(path)-len(".age")]
+		passphrase, err := os.ReadFile(base + ".passphrase")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := os.ReadFile(base + ".txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		file, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// the plugin strips one trailing newline from the passphrase file
+		usePassphrase(t, string(passphrase)+"\n")
+		dec, err := age.Decrypt(bytes.NewReader(file), id)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		if got, err := io.ReadAll(dec); err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("%s: does not decrypt to its .txt: %v", path, err)
+		}
+	}
+}
