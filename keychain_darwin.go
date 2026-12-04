@@ -103,9 +103,6 @@ func keychainRead(service string) ([]byte, error) {
 	}
 	defer C.CFRelease(C.CFTypeRef(data))
 	n := int(C.CFDataGetLength(data))
-	if n > sym.MaxPassphraseLen+1 {
-		return nil, fmt.Errorf("keychain item longer than %d bytes", sym.MaxPassphraseLen)
-	}
 	out := make([]byte, n)
 	copy(out, unsafe.Slice((*byte)(unsafe.Pointer(C.CFDataGetBytePtr(data))), n))
 	return out, nil
@@ -113,9 +110,6 @@ func keychainRead(service string) ([]byte, error) {
 
 // keychainStore creates the item; it refuses to replace an existing one.
 func keychainStore(service string, secret []byte) error {
-	if len(secret) == 0 {
-		return fmt.Errorf("keychain store: empty secret")
-	}
 	cs, ca, cl := C.CString(service), C.CString(keychainAccount), C.CString(keychainLabel)
 	defer C.free(unsafe.Pointer(cs))
 	defer C.free(unsafe.Pointer(ca))

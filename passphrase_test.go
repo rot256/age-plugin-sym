@@ -7,32 +7,22 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/rot256/age-plugin-sym/sym"
 )
 
 func TestReadPassphraseFile(t *testing.T) {
-	long := strings.Repeat("a", sym.MinPassphraseLen)
-
-	usePassphrase(t, long)
-	if p, err := readPassphrase(); err != nil || !opens(t, p, long) {
-		t.Errorf("no trailing newline: %v", err)
-	}
-	usePassphrase(t, long+"\n")
-	if p, err := readPassphrase(); err != nil || !opens(t, p, long) {
-		t.Errorf("one trailing newline: %v", err)
-	}
-	usePassphrase(t, strings.Repeat("a", sym.MaxPassphraseLen+1)+"\n")
-	if _, err := readPassphrase(); err == nil {
-		t.Error("oversized file accepted")
-	}
-	usePassphrase(t, strings.Repeat("a", 10*sym.MaxPassphraseLen))
-	if _, err := readPassphrase(); err == nil {
-		t.Error("much larger file accepted")
-	}
-	usePassphrase(t, long+"\n"+long)
-	if _, err := readPassphrase(); err == nil {
-		t.Error("two lines accepted")
+	for name, tc := range map[string]struct{ file, want string }{
+		"no newline":       {"secret", "secret"},
+		"one newline":      {"secret\n", "secret"},
+		"two newlines":     {"secret\n\n", "secret\n"},
+		"inner newline":    {"two\nlines\n", "two\nlines"},
+		"empty":            {"", ""},
+		"just a newline":   {"\n", ""},
+		"larger than 64KB": {strings.Repeat("a", 1<<17) + "\n", strings.Repeat("a", 1<<17)},
+	} {
+		usePassphrase(t, tc.file)
+		if p, err := readPassphrase(); err != nil || !opens(t, p, tc.want) {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 	t.Setenv(passphraseFileEnv, filepath.Join(t.TempDir(), "missing"))
 	if _, err := readPassphrase(); err == nil {
@@ -57,7 +47,7 @@ func TestReadPassphraseShortReads(t *testing.T) {
 			return
 		}
 		defer f.Close()
-		half := sym.MinPassphraseLen + 1
+		half := len(want) / 2
 		if _, err := f.WriteString(want[:half]); err != nil {
 			done <- err
 			return

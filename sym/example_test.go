@@ -11,10 +11,7 @@ import (
 )
 
 func Example() {
-	p, err := sym.NewPassphrase([]byte("example only: use 32 random bytes in base64"))
-	if err != nil {
-		log.Fatal(err)
-	}
+	p := sym.NewPassphrase([]byte("example only: use 32 random bytes in base64"))
 	defer p.Wipe()
 
 	var file bytes.Buffer

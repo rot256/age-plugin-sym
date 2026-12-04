@@ -4,7 +4,6 @@
 package main
 
 import (
-	"bytes"
 	"crypto/subtle"
 	"errors"
 	"fmt"
@@ -96,20 +95,14 @@ func newIdentity(data []byte) (*sym.Identity, error) {
 	return sym.NewIdentityFunc(readPassphrase), nil
 }
 
-// keychainStoreFrom validates the passphrase on r, creates the keychain item
+// keychainStoreFrom reads the passphrase from r, creates the keychain item
 // (this binary becomes its only trusted application) and reads it back.
 func keychainStoreFrom(service string, r io.Reader) error {
-	raw, err := readSecret(r)
+	line, err := readSecret(r)
 	if err != nil {
 		return err
 	}
-	p, err := sym.NewPassphrase(raw)
-	if err != nil {
-		return err
-	}
-	defer p.Wipe()
-	// the passphrase as validated: p keeps this very line of raw
-	line := bytes.TrimSuffix(raw, []byte("\n"))
+	defer clear(line)
 	if err := keychainStore(service, line); err != nil {
 		return err
 	}

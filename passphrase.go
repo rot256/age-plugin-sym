@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -10,7 +11,7 @@ import (
 )
 
 const (
-	// passphraseFileEnv names the file holding the passphrase (one line).
+	// passphraseFileEnv names the file holding the passphrase.
 	passphraseFileEnv = "AGE_PLUGIN_SYM_PASSPHRASE_FILE"
 	// keychainServiceEnv names the macOS keychain item (its service) holding
 	// the passphrase instead; exactly one of the two must be set.
@@ -29,15 +30,15 @@ func readPassphrase() (*sym.Passphrase, error) {
 		if err != nil {
 			return nil, err
 		}
-		return sym.NewPassphrase(raw)
+		return sym.NewPassphrase(raw), nil
 	case path != "":
 		return readPassphraseFile(path)
 	}
 	return nil, fmt.Errorf("set %s or %s", keychainServiceEnv, passphraseFileEnv)
 }
 
-// readPassphraseFile reads a passphrase file: one line, a single trailing
-// newline stripped.
+// readPassphraseFile reads a passphrase file: its whole content, any length,
+// with a single trailing newline stripped.
 func readPassphraseFile(path string) (*sym.Passphrase, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -48,20 +49,30 @@ func readPassphraseFile(path string) (*sym.Passphrase, error) {
 	if err != nil {
 		return nil, fmt.Errorf("passphrase file: %w", err)
 	}
-	return sym.NewPassphrase(raw)
+	return sym.NewPassphrase(raw), nil
 }
 
-// readSecret reads a passphrase line into a fixed buffer, with no growth (a
-// reallocation would leave copies behind): room for the longest passphrase,
-// its newline and one byte more, so an oversized input is seen as such.
-// ReadFull keeps reading short reads (pipes, FUSE) instead of taking the
-// first chunk as the whole line.
+// readSecret reads all of r, of any length, and strips a single trailing
+// newline. A growing buffer is cleared before it is replaced, so no stale
+// copy of the secret is left behind. Short reads (pipes, FUSE) are read on to
+// EOF instead of being taken as the whole secret.
 func readSecret(r io.Reader) ([]byte, error) {
-	buf := make([]byte, sym.MaxPassphraseLen+2)
-	n, err := io.ReadFull(r, buf)
-	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
-		clear(buf)
-		return nil, err
+	buf := make([]byte, 0, 512)
+	for {
+		if len(buf) == cap(buf) {
+			bigger := make([]byte, len(buf), 2*cap(buf))
+			copy(bigger, buf)
+			clear(buf)
+			buf = bigger
+		}
+		n, err := r.Read(buf[len(buf):cap(buf)])
+		buf = buf[:len(buf)+n]
+		if errors.Is(err, io.EOF) {
+			return bytes.TrimSuffix(buf, []byte("\n")), nil
+		}
+		if err != nil {
+			clear(buf)
+			return nil, err
+		}
 	}
-	return buf[:n], nil
 }

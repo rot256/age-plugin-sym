@@ -19,11 +19,7 @@ var testFileKey = []byte("YELLOW SUBMARINE")
 
 func mustPassphrase(t *testing.T, s string) *Passphrase {
 	t.Helper()
-	p, err := NewPassphrase([]byte(s))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return p
+	return NewPassphrase([]byte(s))
 }
 
 func mustWrap(t *testing.T, passphrase string) *age.Stanza {
@@ -179,48 +175,30 @@ func TestKnownAnswerV1(t *testing.T) {
 	}
 }
 
-func TestNewPassphrase(t *testing.T) {
-	long := strings.Repeat("a", MinPassphraseLen)
-	if _, err := NewPassphrase([]byte(long + "\n")); err != nil {
-		t.Errorf("one trailing newline: %v", err)
-	}
-	if _, err := NewPassphrase([]byte(strings.Repeat("a", MaxPassphraseLen))); err != nil {
-		t.Errorf("longest passphrase: %v", err)
-	}
-	for name, raw := range map[string]string{
-		"empty":         "",
-		"too short":     long[1:],
-		"too long":      strings.Repeat("a", MaxPassphraseLen+1),
-		"two lines":     long + "\n" + long,
-		"carriage ret.": long + "\r",
-		"two newlines":  long + "\n\n",
+// Any passphrase works, the empty one and a long one with newlines
+// included, and a different passphrase does not open the stanza.
+func TestAnyPassphrase(t *testing.T) {
+	for name, pass := range map[string]string{
+		"empty":    "",
+		"short":    "x",
+		"newlines": "two\nlines\r\n",
+		"long":     strings.Repeat("a", 1<<16),
 	} {
-		b := []byte(raw)
-		if _, err := NewPassphrase(b); err == nil {
-			t.Errorf("%s: accepted", name)
+		s := mustWrap(t, pass)
+		if _, err := unwrapWith(t, pass, s); err != nil {
+			t.Errorf("%s: %v", name, err)
 		}
-		if bytes.ContainsFunc(b, func(r rune) bool { return r != 0 }) {
-			t.Errorf("%s: rejected input not cleared", name)
+		if _, err := unwrapWith(t, pass+"!", s); err == nil {
+			t.Errorf("%s: opens with another passphrase", name)
 		}
-	}
-}
-
-// The trailing newline is not part of the passphrase.
-func TestPassphraseNewline(t *testing.T) {
-	s := mustWrap(t, testPassphrase+"\n")
-	if _, err := unwrapWith(t, testPassphrase, s); err != nil {
-		t.Fatal(err)
 	}
 }
 
 // Wipe clears the caller's buffer, and a wiped (or zero) passphrase is an
 // error rather than an empty secret.
 func TestWipe(t *testing.T) {
-	raw := []byte(testPassphrase + "\n")
-	p, err := NewPassphrase(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := []byte(testPassphrase)
+	p := NewPassphrase(raw)
 	s := mustWrap(t, testPassphrase)
 	p.Wipe()
 	if !bytes.Equal(raw[:len(testPassphrase)], make([]byte, len(testPassphrase))) {

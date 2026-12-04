@@ -53,10 +53,7 @@ func mustWrap(t *testing.T, passphrase string) *age.Stanza {
 // a test sees an opaque Passphrase.
 func opens(t *testing.T, p *sym.Passphrase, want string) bool {
 	t.Helper()
-	w, err := sym.NewPassphrase([]byte(want))
-	if err != nil {
-		t.Fatal(err)
-	}
+	w := sym.NewPassphrase([]byte(want))
 	stanzas, err := sym.NewRecipient(w).Wrap(testFileKey)
 	if err != nil {
 		t.Fatal(err)
