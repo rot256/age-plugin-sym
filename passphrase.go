@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/rot256/age-plugin-sym/sym"
 )
 
 const (
-	// passphraseFileEnv names the file holding the passphrase.
+	// passphraseFileEnv names the file holding the passphrase, by absolute
+	// path.
 	passphraseFileEnv = "AGE_PLUGIN_SYM_PASSPHRASE_FILE"
 	// keychainServiceEnv names the macOS keychain item (its service) holding
 	// the passphrase instead; exactly one of the two must be set.
@@ -32,6 +34,11 @@ func readPassphrase() (*sym.Passphrase, error) {
 		}
 		return sym.NewPassphrase(raw), nil
 	case path != "":
+		// age starts plugins in a temporary directory, so a relative path
+		// would resolve there, never where the user meant
+		if !filepath.IsAbs(path) {
+			return nil, fmt.Errorf("%s must be an absolute path, not %q", passphraseFileEnv, path)
+		}
 		return readPassphraseFile(path)
 	}
 	return nil, fmt.Errorf("set %s or %s", keychainServiceEnv, passphraseFileEnv)

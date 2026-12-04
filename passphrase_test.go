@@ -77,3 +77,15 @@ func TestPassphraseSourceChoice(t *testing.T) {
 		t.Error("no source set: accepted")
 	}
 }
+
+// A relative path is refused: age runs plugins in a temporary directory,
+// where it would resolve to another file.
+func TestPassphraseFileRelative(t *testing.T) {
+	usePassphrase(t, testPassphrase)
+	for _, rel := range []string{"passphrase", "./passphrase", "../passphrase", "dir/passphrase"} {
+		t.Setenv(passphraseFileEnv, rel)
+		if _, err := readPassphrase(); err == nil || !strings.Contains(err.Error(), "absolute path") {
+			t.Errorf("%q: got %v, want an absolute path error", rel, err)
+		}
+	}
+}
