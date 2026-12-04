@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"filippo.io/age"
+	"github.com/rot256/age-plugin-sym/sym"
 )
 
 // Writes to the user's login keychain, so only with AGE_PLUGIN_SYM_KEYCHAIN_TEST=1;
@@ -31,11 +32,14 @@ func TestKeychainRoundTrip(t *testing.T) {
 	s := mustWrap(t, testPassphrase) // through the file source
 	t.Setenv(passphraseFileEnv, "")
 	t.Setenv(keychainServiceEnv, service)
-	p, err := readPassphrase()
-	if err != nil || !bytes.Equal(p.b, []byte(testPassphrase)) {
+	if back, err := keychainRead(service); err != nil || !bytes.Equal(back, []byte(testPassphrase)) {
 		t.Fatalf("read back from the keychain: %v", err)
 	}
-	id, _ := newIdentity(recipientData)
+	p, err := readPassphrase()
+	if err != nil || !opens(t, p, testPassphrase) {
+		t.Fatalf("passphrase from the keychain: %v", err)
+	}
+	id, _ := newIdentity([]byte(sym.RecipientData))
 	if got, err := id.Unwrap([]*age.Stanza{s}); err != nil || !bytes.Equal(got, testFileKey) {
 		t.Fatalf("unwrap with the keychain passphrase: %v", err)
 	}

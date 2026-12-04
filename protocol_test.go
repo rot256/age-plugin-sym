@@ -10,13 +10,14 @@ import (
 
 	"filippo.io/age"
 	"filippo.io/age/plugin"
+	"github.com/rot256/age-plugin-sym/sym"
 )
 
 // The built binary, driven by age's own plugin client: recipient-v1 and
 // identity-v1 state machines, labels and error mapping end to end.
 func TestPluginProtocol(t *testing.T) {
 	bin := t.TempDir()
-	build := exec.Command("go", "build", "-o", filepath.Join(bin, "age-plugin-"+pluginName), ".")
+	build := exec.Command("go", "build", "-o", filepath.Join(bin, "age-plugin-"+sym.PluginName), ".")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
@@ -24,11 +25,11 @@ func TestPluginProtocol(t *testing.T) {
 	ui := &plugin.ClientUI{
 		DisplayMessage: func(name, message string) error { t.Log(name, message); return nil },
 	}
-	r, err := plugin.NewRecipient(plugin.EncodeRecipient(pluginName, recipientData), ui)
+	r, err := plugin.NewRecipient(plugin.EncodeRecipient(sym.PluginName, []byte(sym.RecipientData)), ui)
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err := plugin.NewIdentity(plugin.EncodeIdentity(pluginName, recipientData), ui)
+	id, err := plugin.NewIdentity(plugin.EncodeIdentity(sym.PluginName, []byte(sym.RecipientData)), ui)
 	if err != nil {
 		t.Fatal(err)
 	}

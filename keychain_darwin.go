@@ -57,6 +57,8 @@ import "C"
 import (
 	"fmt"
 	"unsafe"
+
+	"github.com/rot256/age-plugin-sym/sym"
 )
 
 // keychainAccount and keychainLabel name the item within its service (the
@@ -101,8 +103,8 @@ func keychainRead(service string) ([]byte, error) {
 	}
 	defer C.CFRelease(C.CFTypeRef(data))
 	n := int(C.CFDataGetLength(data))
-	if n > maxPassphraseLen+1 {
-		return nil, fmt.Errorf("keychain item longer than %d bytes", maxPassphraseLen)
+	if n > sym.MaxPassphraseLen+1 {
+		return nil, fmt.Errorf("keychain item longer than %d bytes", sym.MaxPassphraseLen)
 	}
 	out := make([]byte, n)
 	copy(out, unsafe.Slice((*byte)(unsafe.Pointer(C.CFDataGetBytePtr(data))), n))
