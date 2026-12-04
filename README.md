@@ -33,9 +33,3 @@ w, err := age.Encrypt(out, sym.NewRecipient(p))
 ```
 
 Files cross freely between the library and the plugin.
-
-## Security
-
-- The passphrase is the whole secret. Use 256 random bits (`openssl rand -base64 32`).
-- The end-to-end bound is age's 128-bit file key, as for every age recipient.
-- Stanzas carry age's `postquantum` label, so age will not combine them with classical recipients in one file. sops wraps each key separately, so key groups can still mix them.
