@@ -23,11 +23,9 @@ const (
 	PluginName = "sym"
 	// StanzaType names sym stanzas in an age header.
 	StanzaType = "sym"
-	// RecipientData is the payload of the identity string and of version 1
-	// recipient strings: the version byte alone. A version 1 recipient names
-	// no passphrase; NewRecipientData makes a version 2 one that does.
-	// Neither carries a secret.
-	RecipientData = "\x01"
+	// IdentityData is the payload of the identity string: the version byte
+	// alone, no secret. Recipients come from NewRecipientData.
+	IdentityData = "\x01"
 )
 
 const (
@@ -195,11 +193,13 @@ func unwrap(secret []byte, w wrappedKey) ([]byte, error) {
 
 // Recipient wraps file keys under a passphrase. Its stanzas carry the
 // "postquantum" label (see age.RecipientWithLabels), so age lets it share a
-// file only with other post-quantum recipients.
+// file only with other post-quantum recipients. A file can hold at most 8
+// sym stanzas: identities refuse a header with more, so encrypting one file
+// to more than 8 sym recipients makes it unreadable.
 type Recipient struct {
 	p     *Passphrase
 	get   func() (*Passphrase, error)
-	check recipientCheck
+	check *recipientCheck // nil for NewRecipient
 }
 
 var _ age.RecipientWithLabels = (*Recipient)(nil)
@@ -208,11 +208,15 @@ var _ age.RecipientWithLabels = (*Recipient)(nil)
 // and wipes it once done with the recipient.
 func NewRecipient(p *Passphrase) *Recipient { return &Recipient{p: p} }
 
-// NewRecipientFunc returns a recipient for recipient data (RecipientData or
-// from NewRecipientData) that calls get for every wrap and wipes the
-// passphrase after it. For version 2 data, a passphrase other than the one
-// the data was made from is refused with ErrWrongPassphrase before anything
-// is wrapped. Malformed data is an error here, before get is called.
+// NewRecipientFunc returns a recipient for recipient data (from
+// NewRecipientData) that calls get for every wrap. A passphrase other than
+// the one the data was made from is refused with ErrWrongPassphrase before
+// anything is wrapped. Malformed data is an error here, before get is
+// called.
+//
+// The recipient owns what get returns and wipes it after the wrap, which
+// clears the buffer it was made from: get must return a new Passphrase over
+// a buffer of its own every time, never a held one.
 func NewRecipientFunc(data []byte, get func() (*Passphrase, error)) (*Recipient, error) {
 	c, err := parseRecipientData(data)
 	if err != nil {
@@ -242,8 +246,10 @@ func (r *Recipient) WrapWithLabels(fileKey []byte) ([]*age.Stanza, []string, err
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := r.check.verify(secret); err != nil {
-		return nil, nil, err
+	if r.check != nil {
+		if err := r.check.verify(secret); err != nil {
+			return nil, nil, err
+		}
 	}
 	s, err := wrap(version1, secret, fileKey)
 	if err != nil {
@@ -265,9 +271,10 @@ var _ age.Identity = (*Identity)(nil)
 func NewIdentity(p *Passphrase) *Identity { return &Identity{p: p} }
 
 // NewIdentityFunc returns an identity that calls get only when a header has
-// sym stanzas, all well-formed, and wipes the passphrase after the unwrap.
-// A header without sym stanzas, or with a malformed one, never reaches the
-// passphrase source (a keychain prompt, say).
+// sym stanzas, all well-formed, and no more than 8 of them. A header
+// without sym stanzas, or with a malformed one, never reaches the
+// passphrase source (a keychain prompt, say). As with NewRecipientFunc, the
+// identity owns what get returns and wipes it after the unwrap.
 func NewIdentityFunc(get func() (*Passphrase, error)) *Identity {
 	return &Identity{get: get}
 }

@@ -39,7 +39,7 @@ func TestKeychainRoundTrip(t *testing.T) {
 	if err != nil || !opens(t, p, testPassphrase) {
 		t.Fatalf("passphrase from the keychain: %v", err)
 	}
-	id, _ := newIdentity([]byte(sym.RecipientData))
+	id, _ := newIdentity([]byte(sym.IdentityData))
 	if got, err := id.Unwrap([]*age.Stanza{s}); err != nil || !bytes.Equal(got, testFileKey) {
 		t.Fatalf("unwrap with the keychain passphrase: %v", err)
 	}

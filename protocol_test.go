@@ -35,11 +35,15 @@ func TestPluginProtocol(t *testing.T) {
 	ui := &plugin.ClientUI{
 		DisplayMessage: func(name, message string) error { t.Log(name, message); return nil },
 	}
-	r, err := plugin.NewRecipient(plugin.EncodeRecipient(sym.PluginName, []byte(sym.RecipientData)), ui)
+	data, err := sym.NewRecipientData(sym.NewPassphrase([]byte(testPassphrase)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err := plugin.NewIdentity(plugin.EncodeIdentity(sym.PluginName, []byte(sym.RecipientData)), ui)
+	r, err := plugin.NewRecipient(plugin.EncodeRecipient(sym.PluginName, data), ui)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := plugin.NewIdentity(plugin.EncodeIdentity(sym.PluginName, []byte(sym.IdentityData)), ui)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +93,7 @@ func TestPluginGoldenFiles(t *testing.T) {
 	ui := &plugin.ClientUI{
 		DisplayMessage: func(name, message string) error { t.Log(name, message); return nil },
 	}
-	id, err := plugin.NewIdentity(plugin.EncodeIdentity(sym.PluginName, []byte(sym.RecipientData)), ui)
+	id, err := plugin.NewIdentity(plugin.EncodeIdentity(sym.PluginName, []byte(sym.IdentityData)), ui)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,8 +128,7 @@ func TestPluginGoldenFiles(t *testing.T) {
 }
 
 // The recipient command prints a version 2 recipient for the configured
-// passphrase; through age's plugin client, only that passphrase wraps to it,
-// while the version 1 recipient takes any.
+// passphrase; through age's plugin client, only that passphrase wraps to it.
 func TestPluginRecipientV2Protocol(t *testing.T) {
 	bin := buildPlugin(t)
 	printRecipient := func() string {
@@ -158,7 +161,7 @@ func TestPluginRecipientV2Protocol(t *testing.T) {
 
 	usePassphrase(t, testPassphrase+"\n")
 	recipient := printRecipient()
-	if !strings.HasPrefix(recipient, "age1sym1") || recipient == "age1sym1qyzq5qt4" {
+	if !strings.HasPrefix(recipient, "age1sym1") || recipient == plugin.EncodeRecipient(sym.PluginName, []byte(sym.IdentityData)) {
 		t.Fatalf("recipient %q", recipient)
 	}
 	if again := printRecipient(); again == recipient {
@@ -168,7 +171,7 @@ func TestPluginRecipientV2Protocol(t *testing.T) {
 	if err != nil {
 		t.Fatalf("right passphrase: %v", err)
 	}
-	id, err := plugin.NewIdentity(plugin.EncodeIdentity(sym.PluginName, []byte(sym.RecipientData)), ui)
+	id, err := plugin.NewIdentity(plugin.EncodeIdentity(sym.PluginName, []byte(sym.IdentityData)), ui)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,12 +183,10 @@ func TestPluginRecipientV2Protocol(t *testing.T) {
 	if _, err := encrypt(recipient); err == nil || !strings.Contains(err.Error(), "does not match the recipient") {
 		t.Fatalf("wrong passphrase: got %v, want a mismatch error", err)
 	}
-	if _, err := encrypt("age1sym1qyzq5qt4"); err != nil {
-		t.Fatalf("version 1 recipient: %v", err)
-	}
 
 	t.Setenv(passphraseFileEnv, "")
 	if out, err := exec.Command(bin, "recipient").Output(); err == nil {
 		t.Fatalf("recipient without a passphrase source: %q", out)
 	}
 }
+

@@ -24,32 +24,26 @@ const (
 	recipientV2Len = 1 + saltLen + sha256.Size
 )
 
-// ErrWrongPassphrase is returned when wrapping to a version 2 recipient made
-// from another passphrase.
+// ErrWrongPassphrase is returned when wrapping to a recipient made from
+// another passphrase.
 var ErrWrongPassphrase = errors.New("sym: the passphrase does not match the recipient (it was made from another passphrase)")
 
 var errUnsupportedRecipient = errors.New("sym: unsupported recipient")
 
-// recipientCheck is parsed recipient data: version 1 (v2 false) names no
-// passphrase; version 2 holds the salt and check.
+// recipientCheck is parsed recipient data.
 type recipientCheck struct {
-	v2    bool
 	salt  salt
 	check [sha256.Size]byte
 }
 
-func parseRecipientData(data []byte) (recipientCheck, error) {
-	var c recipientCheck
-	switch {
-	case string(data) == RecipientData:
-		return c, nil
-	case len(data) == recipientV2Len && data[0] == recipientV2:
-		c.v2 = true
-		copy(c.salt[:], data[1:1+saltLen])
-		copy(c.check[:], data[1+saltLen:])
-		return c, nil
+func parseRecipientData(data []byte) (*recipientCheck, error) {
+	if len(data) != recipientV2Len || data[0] != recipientV2 {
+		return nil, errUnsupportedRecipient
 	}
-	return c, errUnsupportedRecipient
+	c := new(recipientCheck)
+	copy(c.salt[:], data[1:1+saltLen])
+	copy(c.check[:], data[1+saltLen:])
+	return c, nil
 }
 
 func passphraseCheck(secret []byte, s salt) [sha256.Size]byte {
@@ -64,11 +58,8 @@ func passphraseCheck(secret []byte, s salt) [sha256.Size]byte {
 }
 
 // verify returns ErrWrongPassphrase unless secret is the passphrase c was
-// made from; version 1 data accepts any.
-func (c recipientCheck) verify(secret []byte) error {
-	if !c.v2 {
-		return nil
-	}
+// made from.
+func (c *recipientCheck) verify(secret []byte) error {
 	got := passphraseCheck(secret, c.salt)
 	if subtle.ConstantTimeCompare(got[:], c.check[:]) != 1 {
 		return ErrWrongPassphrase
@@ -100,12 +91,11 @@ func NewRecipientData(p *Passphrase) ([]byte, error) {
 }
 
 // CheckRecipientData returns nil if data is version 2 recipient data made
-// from p, or version 1 data (RecipientData), which names no passphrase. It
-// returns ErrWrongPassphrase for version 2 data made from another
+// from p. It returns ErrWrongPassphrase for data made from another
 // passphrase, and an error for anything else.
 func CheckRecipientData(data []byte, p *Passphrase) error {
 	c, err := parseRecipientData(data)
-	if err != nil || !c.v2 {
+	if err != nil {
 		return err
 	}
 	secret, err := p.secret()

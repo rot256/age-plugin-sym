@@ -43,7 +43,11 @@ func usePassphrase(t *testing.T, contents string) {
 func mustWrap(t *testing.T, passphrase string) *age.Stanza {
 	t.Helper()
 	usePassphrase(t, passphrase+"\n")
-	r, err := newRecipient([]byte(sym.RecipientData))
+	data, err := sym.NewRecipientData(sym.NewPassphrase([]byte(passphrase)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := newRecipient(data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +76,7 @@ func opens(t *testing.T, p *sym.Passphrase, want string) bool {
 
 func TestPluginRoundTrip(t *testing.T) {
 	s := mustWrap(t, testPassphrase)
-	id, err := newIdentity([]byte(sym.RecipientData))
+	id, err := newIdentity([]byte(sym.IdentityData))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +94,7 @@ func TestPluginRoundTrip(t *testing.T) {
 func TestPluginIdentityWithoutSymStanza(t *testing.T) {
 	t.Setenv(passphraseFileEnv, "")
 	t.Setenv(keychainServiceEnv, "")
-	id, err := newIdentity([]byte(sym.RecipientData))
+	id, err := newIdentity([]byte(sym.IdentityData))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,8 +104,7 @@ func TestPluginIdentityWithoutSymStanza(t *testing.T) {
 	}
 }
 
-// A version 2 recipient wraps under its own passphrase only; a version 1
-// recipient under whatever passphrase is configured.
+// A recipient wraps under its own passphrase only.
 func TestPluginRecipientV2(t *testing.T) {
 	data, err := sym.NewRecipientData(sym.NewPassphrase([]byte(testPassphrase)))
 	if err != nil {
@@ -116,7 +119,7 @@ func TestPluginRecipientV2(t *testing.T) {
 	if err != nil {
 		t.Fatalf("right passphrase: %v", err)
 	}
-	id, err := newIdentity([]byte(sym.RecipientData))
+	id, err := newIdentity([]byte(sym.IdentityData))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,22 +130,13 @@ func TestPluginRecipientV2(t *testing.T) {
 	if _, err := r.Wrap(testFileKey); !errors.Is(err, sym.ErrWrongPassphrase) {
 		t.Fatalf("wrong passphrase: got %v, want sym.ErrWrongPassphrase", err)
 	}
-	v1, err := newRecipient([]byte(sym.RecipientData))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := v1.Wrap(testFileKey); err != nil {
-		t.Fatalf("version 1 recipient: %v", err)
+	if _, err := newRecipient([]byte(sym.IdentityData)); err == nil {
+		t.Fatal("identity data accepted as a recipient")
 	}
 }
 
 func TestRecipientAndIdentityStrings(t *testing.T) {
-	// these strings are in every .sops.yaml and sops file written so far
-	data := []byte(sym.RecipientData)
-	if r := plugin.EncodeRecipient(sym.PluginName, data); r != "age1sym1qyzq5qt4" {
-		t.Errorf("version 1 recipient %q", r)
-	}
-	if i := plugin.EncodeIdentity(sym.PluginName, data); i != "AGE-PLUGIN-SYM-1QYPFN9MY" {
+	if i := plugin.EncodeIdentity(sym.PluginName, []byte(sym.IdentityData)); i != "AGE-PLUGIN-SYM-1QYPFN9MY" {
 		t.Errorf("identity %q", i)
 	}
 	if _, err := newRecipient([]byte{2}); err == nil {

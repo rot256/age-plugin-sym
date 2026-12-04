@@ -55,7 +55,7 @@ func command(args []string) error {
 	case len(args) == 1 && args[0] == "recipient":
 		return printRecipient()
 	case len(args) == 1 && args[0] == "identity":
-		fmt.Println(plugin.EncodeIdentity(sym.PluginName, []byte(sym.RecipientData)))
+		fmt.Println(plugin.EncodeIdentity(sym.PluginName, []byte(sym.IdentityData)))
 	case len(args) == 2 && args[0] == "keychain-store":
 		return keychainStoreFrom(args[1], os.Stdin)
 	default:
@@ -82,16 +82,14 @@ func printRecipient() error {
 	return nil
 }
 
-// newRecipient reads the passphrase for every wrap, and checks it against a
-// version 2 recipient: the recipient string holds no secret, and the
-// passphrase is in memory only while it is used. Version 1 recipients
-// (sym.RecipientData) are accepted without a check.
+// newRecipient reads the passphrase for every wrap, and checks it against
+// the recipient: the passphrase is in memory only while it is used.
 func newRecipient(data []byte) (*sym.Recipient, error) {
 	return sym.NewRecipientFunc(data, readPassphrase)
 }
 
 func newIdentity(data []byte) (*sym.Identity, error) {
-	if string(data) != sym.RecipientData {
+	if string(data) != sym.IdentityData {
 		return nil, errors.New("unsupported sym identity")
 	}
 	return sym.NewIdentityFunc(readPassphrase), nil

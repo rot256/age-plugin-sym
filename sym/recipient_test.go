@@ -37,10 +37,6 @@ func TestRecipientDataCheck(t *testing.T) {
 			t.Errorf("%s: wrong passphrase: got %v, want ErrWrongPassphrase", name, err)
 		}
 	}
-	// version 1 names no passphrase
-	if err := CheckRecipientData([]byte(RecipientData), mustPassphrase(t, otherPassphrase)); err != nil {
-		t.Errorf("version 1: %v", err)
-	}
 	// a fresh salt every time: two recipients for one passphrase differ
 	if a, b := mustRecipientData(t, testPassphrase), mustRecipientData(t, testPassphrase); bytes.Equal(a, b) {
 		t.Error("two recipients share a salt")
@@ -57,7 +53,8 @@ func TestRecipientDataMalformed(t *testing.T) {
 		"empty":                 nil,
 		"version 0":             {0},
 		"version 2 alone":       {recipientV2},
-		"version 1 with a tail": append([]byte(RecipientData), good[1:]...),
+		"identity data":         []byte(IdentityData),
+		"version 1 with a tail": append([]byte(IdentityData), good[1:]...),
 		"version 2 short":       good[:len(good)-1],
 		"version 2 long":        append(bytes.Clone(good), 0),
 		"version 3":             withVersion(3),
@@ -107,24 +104,6 @@ func TestRecipientFuncV2(t *testing.T) {
 	}
 	if stanzas, err := wrong.Wrap(testFileKey); !errors.Is(err, ErrWrongPassphrase) || stanzas != nil {
 		t.Fatalf("wrong passphrase: got %d stanzas, %v; want ErrWrongPassphrase", len(stanzas), err)
-	}
-}
-
-// A version 1 recipient wraps under whatever passphrase the source gives.
-func TestRecipientFuncV1(t *testing.T) {
-	for _, pass := range []string{testPassphrase, otherPassphrase} {
-		calls := 0
-		r, err := NewRecipientFunc([]byte(RecipientData), passphraseSource(t, pass, &calls))
-		if err != nil {
-			t.Fatal(err)
-		}
-		stanzas, err := r.Wrap(testFileKey)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got, err := unwrapWith(t, pass, stanzas...); err != nil || !bytes.Equal(got, testFileKey) {
-			t.Fatalf("unwrap: %v", err)
-		}
 	}
 }
 
