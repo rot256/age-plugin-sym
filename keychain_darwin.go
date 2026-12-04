@@ -57,8 +57,6 @@ import "C"
 import (
 	"fmt"
 	"unsafe"
-
-	"github.com/rot256/age-plugin-sym/sym"
 )
 
 // keychainAccount and keychainLabel name the item within its service (the
