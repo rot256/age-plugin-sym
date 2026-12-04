@@ -103,13 +103,23 @@ func parseStanza(s *age.Stanza) (wrappedKey, error) {
 	return w, nil
 }
 
-// symStanzas parses the sym stanzas among stanzas; one malformed sym stanza
-// fails the whole header.
+// maxSymStanzas bounds the Argon2i runs one header can cost. The header is
+// unauthenticated until a stanza opens, so every sym stanza in it is tried;
+// sops writes one per file.
+const maxSymStanzas = 8
+
+var errTooManyStanzas = fmt.Errorf("more than %d sym stanzas", maxSymStanzas)
+
+// symStanzas parses the sym stanzas among stanzas; one malformed sym stanza,
+// or more than maxSymStanzas, fails the whole header.
 func symStanzas(stanzas []*age.Stanza) ([]wrappedKey, error) {
 	var ours []wrappedKey
 	for _, s := range stanzas {
 		if s.Type != StanzaType {
 			continue
+		}
+		if len(ours) == maxSymStanzas {
+			return nil, errTooManyStanzas
 		}
 		w, err := parseStanza(s)
 		if err != nil {

@@ -248,3 +248,22 @@ func TestMalformedNextToValid(t *testing.T) {
 		}
 	}
 }
+
+// More than maxSymStanzas sym stanzas are refused before the passphrase is
+// read (so before any Argon2i run); maxSymStanzas are tried.
+func TestTooManySymStanzas(t *testing.T) {
+	right := mustWrap(t, testPassphrase)
+	other := &age.Stanza{Type: "X25519", Args: []string{"x"}, Body: make([]byte, 32)}
+	stanzas := []*age.Stanza{other}
+	for range maxSymStanzas {
+		stanzas = append(stanzas, right)
+	}
+	// the first stanza opens, so this is one Argon2i run
+	if got, err := unwrapWith(t, testPassphrase, stanzas...); err != nil || !bytes.Equal(got, testFileKey) {
+		t.Fatalf("%d sym stanzas: %v", maxSymStanzas, err)
+	}
+	stanzas = append(stanzas, right, other)
+	if _, err := noPassphrase(t).Unwrap(stanzas); !errors.Is(err, errTooManyStanzas) {
+		t.Fatalf("%d sym stanzas: got %v, want errTooManyStanzas", maxSymStanzas+1, err)
+	}
+}
