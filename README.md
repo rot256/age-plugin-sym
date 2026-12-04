@@ -1,29 +1,52 @@
 # age-plugin-sym
 
-A symmetric age recipient, so a sops key group depends on a passphrase alone.
-Made as one Shamir key group of a sops file next to hardware-key and post-quantum public-key groups: a hedge that assumes no public-key primitive, ML-KEM included.
+A symmetric [age](https://age-encryption.org) recipient: the file key is wrapped under a passphrase with Argon2i and ChaCha20-Poly1305.
+It lets a sops key group depend on a passphrase alone, with no public-key assumption.
 
-## Construction (v1, frozen)
+```sh
+go install github.com/rot256/age-plugin-sym@latest
+```
 
-- Key-encryption key: `Argon2i(passphrase, salt)`, 32 bytes; Argon2i is the data-independent variant (RFC 9106).
-  t = 4 passes, m = 64 MiB, p = 4 lanes.
-- `salt`: 32 fresh random bytes per stanza, so every key-encryption key is used once and the nonce is fixed at zero.
-- Wrap: `ChaCha20-Poly1305(kek, nonce = 0, plaintext = age file key, ad = "age-plugin-sym:v1:wrap")`.
-- Stanza: `-> sym` (no arguments), body `0x01 || salt || ciphertext` (1 + 32 + 32 bytes).
-- Malformed stanzas (arguments, length, unknown version) are rejected before Argon2i; every authentication failure is one error (`age.ErrIncorrectIdentity`).
-- Parameters live in the code per version, never in the stanza; a change is a new version byte.
-- `TestKnownAnswerV1` freezes the encoding, checked against an independent implementation (Python cryptography: Argon2i from OpenSSL, ChaCha20-Poly1305).
+## With sops
 
-The key-encryption key is 256-bit; the end-to-end bound is age's 16-byte file key (128-bit, as for every age recipient, ML-KEM included), decided 2026-12-03.
+```sh
+age-plugin-sym recipient   # for .sops.yaml
+age-plugin-sym identity    # for SOPS_AGE_KEY
+```
 
-## Use
+Neither string is secret. The plugin reads the passphrase (one line, 32 to 1024 bytes) from exactly one of:
 
-- Passphrase: one line of 32 to 1024 bytes, used as is (for example 32 random bytes in base64, with a copy in a password manager).
-  From the macOS login keychain item named by `AGE_PLUGIN_SYM_KEYCHAIN_SERVICE` , or from the file named by `AGE_PLUGIN_SYM_PASSPHRASE_FILE`; exactly one may be set.
-- Keychain: `age-plugin-sym keychain-store SERVICE < file` creates the item from the plugin itself, so its access list trusts only this binary.
-  Any other program (`security`, scripts, agents running as the user) gets the "wants to access your keychain" dialog instead of the secret.
-  The binary is ad-hoc signed and the access list names its code hash: after a rebuild that changes it, macOS asks once for the new binary (Always Allow).
-- `age-plugin-sym recipient`: the recipient (for sops: `.sops.yaml`).
-- `age-plugin-sym identity`: the identity sops needs to call the plugin (`SOPS_AGE_KEY`); no secret in it.
-- Install: `go install github.com/rot256/age-plugin-sym@<version>` (into `~/go/bin`, which must be on `PATH` for age and sops to find the plugin).
-- Test: `go test ./...` (real Argon2i parameters; one test builds the binary and drives it through age's plugin client); `AGE_PLUGIN_SYM_KEYCHAIN_TEST=1` adds a round trip through a temporary login keychain item.
+- `AGE_PLUGIN_SYM_PASSPHRASE_FILE`: a file.
+- `AGE_PLUGIN_SYM_KEYCHAIN_SERVICE`: a macOS login keychain item, created with `age-plugin-sym keychain-store SERVICE < file` so that only this binary can read it.
+
+## As a Go library
+
+```go
+p, err := sym.NewPassphrase(secret)
+if err != nil {
+	return err
+}
+defer p.Wipe()
+
+r, err := age.Decrypt(in, sym.NewIdentity(p))
+w, err := age.Encrypt(out, sym.NewRecipient(p))
+```
+
+Files cross freely between the library and the plugin.
+
+## Format
+
+- `kek = Argon2i(passphrase, salt, t = 4, m = 64 MiB, p = 4)`, 32 bytes.
+- `salt`: 32 random bytes per stanza, so each kek is used once and the nonce is zero.
+- `ChaCha20-Poly1305(kek, nonce = 0, file key, ad = "age-plugin-sym:v1:wrap")`.
+- Stanza `-> sym`, body `0x01 || salt || ciphertext` (65 bytes).
+- The first body byte is the version, which fixes every parameter.
+- Malformed stanzas are rejected before Argon2i runs. All authentication failures return `age.ErrIncorrectIdentity`.
+
+`TestKnownAnswerV1` pins the encoding against an independent implementation.
+
+## Security
+
+- The passphrase is the whole secret. Use 256 random bits (`openssl rand -base64 32`).
+- The end-to-end bound is age's 128-bit file key, as for every age recipient.
+- Stanzas carry age's `postquantum` label, so age will not combine them with classical recipients in one file. sops wraps each key separately, so key groups can still mix them.
