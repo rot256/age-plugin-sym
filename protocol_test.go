@@ -190,3 +190,16 @@ func TestPluginRecipientV2Protocol(t *testing.T) {
 	}
 }
 
+// With AGEDEBUG=plugin, age's client prints the protocol, so the plugin
+// refuses to run rather than send a file key.
+func TestPluginRefusesAgeDebug(t *testing.T) {
+	bin := buildPlugin(t)
+	usePassphrase(t, testPassphrase+"\n")
+	cmd := exec.Command(bin, "--age-plugin=identity-v1")
+	cmd.Env = append(os.Environ(), "AGEDEBUG=plugin")
+	cmd.Stdin = strings.NewReader("")
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "AGEDEBUG=plugin") {
+		t.Fatalf("got %v, %q; want a refusal", err, out)
+	}
+}

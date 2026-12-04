@@ -39,6 +39,12 @@ func main() {
 		}
 		return
 	}
+	// with AGEDEBUG=plugin, age's plugin client copies the protocol, file
+	// keys included, to stderr
+	if os.Getenv("AGEDEBUG") == "plugin" {
+		fmt.Fprintln(os.Stderr, "age-plugin-sym: refusing to run with AGEDEBUG=plugin, which prints file keys")
+		os.Exit(1)
+	}
 	p, err := plugin.New(sym.PluginName)
 	if err != nil {
 		log.Fatal(err)
