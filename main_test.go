@@ -19,14 +19,23 @@ const (
 
 var testFileKey = []byte("YELLOW SUBMARINE")
 
-// usePassphrase points passphraseFileEnv at a file holding contents.
+// usePassphraseFile makes path the passphrase source. It clears
+// keychainServiceEnv, which a shell set up for the keychain exports and
+// which would otherwise make both sources set.
+func usePassphraseFile(t *testing.T, path string) {
+	t.Helper()
+	t.Setenv(keychainServiceEnv, "")
+	t.Setenv(passphraseFileEnv, path)
+}
+
+// usePassphrase makes a file holding contents the passphrase source.
 func usePassphrase(t *testing.T, contents string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "passphrase")
 	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(passphraseFileEnv, path)
+	usePassphraseFile(t, path)
 }
 
 // mustWrap wraps testFileKey through the plugin's recipient, with the

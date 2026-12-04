@@ -24,7 +24,7 @@ func TestReadPassphraseFile(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	t.Setenv(passphraseFileEnv, filepath.Join(t.TempDir(), "missing"))
+	usePassphraseFile(t, filepath.Join(t.TempDir(), "missing"))
 	if _, err := readPassphrase(); err == nil {
 		t.Error("missing file accepted")
 	}
@@ -37,7 +37,7 @@ func TestReadPassphraseShortReads(t *testing.T) {
 	if err := syscall.Mkfifo(path, 0o600); err != nil {
 		t.Skip("no fifo:", err)
 	}
-	t.Setenv(passphraseFileEnv, path)
+	usePassphraseFile(t, path)
 	want := testPassphrase + "-and-a-longer-tail"
 	done := make(chan error, 1)
 	go func() {
@@ -57,11 +57,16 @@ func TestReadPassphraseShortReads(t *testing.T) {
 		done <- err
 	}()
 	p, err := readPassphrase()
+	if err != nil {
+		// before waiting for the writer, which blocks until the FIFO is
+		// opened for reading (the test binary exits anyway)
+		t.Fatalf("short reads: %v", err)
+	}
 	if werr := <-done; werr != nil {
 		t.Fatal(werr)
 	}
-	if err != nil || !opens(t, p, want) {
-		t.Fatalf("short reads: %v", err)
+	if !opens(t, p, want) {
+		t.Fatal("short reads: not the whole passphrase")
 	}
 }
 
