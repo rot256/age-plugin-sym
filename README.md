@@ -34,17 +34,6 @@ w, err := age.Encrypt(out, sym.NewRecipient(p))
 
 Files cross freely between the library and the plugin.
 
-## Format
-
-- `kek = Argon2i(passphrase, salt, t = 4, m = 64 MiB, p = 4)`, 32 bytes.
-- `salt`: 32 random bytes per stanza, so each kek is used once and the nonce is zero.
-- `ChaCha20-Poly1305(kek, nonce = 0, file key, ad = "age-plugin-sym:v1:wrap")`.
-- Stanza `-> sym`, body `0x01 || salt || ciphertext` (65 bytes).
-- The first body byte is the version, which fixes every parameter.
-- Malformed stanzas are rejected before Argon2i runs. All authentication failures return `age.ErrIncorrectIdentity`.
-
-`TestKnownAnswerV1` pins the encoding against an independent implementation.
-
 ## Security
 
 - The passphrase is the whole secret. Use 256 random bits (`openssl rand -base64 32`).
