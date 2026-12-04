@@ -47,24 +47,16 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: ${{ matrix.cgo }}
-        run: |
-          mkdir -p dist/age-plugin-sym
-          go build -trimpath -ldflags "-s -w" -o dist/age-plugin-sym/age-plugin-sym .
+          TAG: ${{ github.ref_name }}
+        run: go build -trimpath -ldflags "-s -w" -o "dist/age-plugin-sym_${TAG}_${GOOS}_${GOARCH}" .
       - name: Check the macOS binary is signed
         if: matrix.goos == 'darwin'
-        run: codesign --verify --verbose=2 dist/age-plugin-sym/age-plugin-sym
-      - name: Package and upload
+        run: codesign --verify --verbose=2 dist/*
+      - name: Upload
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-        run: |
-          name="age-plugin-sym_${TAG}_${GOOS}_${GOARCH}.tar.gz"
-          cp README.md dist/age-plugin-sym/
-          tar -C dist -czf "dist/$name" age-plugin-sym
-          (cd dist && shasum -a 256 "$name" > "$name.sha256")
-          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "dist/$name" "dist/$name.sha256"
+        run: gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" dist/*
 
   publish:
     needs: build
