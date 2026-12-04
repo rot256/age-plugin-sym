@@ -50,8 +50,8 @@ var version1 = version{
 	kdfTime: 4,
 	// 64 MiB, as RFC 9106's second recommended option, with one pass more
 	// than its t=3, as Argon2i resists time-memory tradeoffs less than
-	// Argon2id; the passphrase is 256 random bits, so this is margin, not
-	// what security rests on
+	// Argon2id; with a random 256-bit passphrase this is margin, with a
+	// weaker one it is what slows down guessing
 	kdfMemoryKiB: 64 * 1024,
 	kdfThreads:   4,
 	// the AEAD's associated data: binds the version and purpose

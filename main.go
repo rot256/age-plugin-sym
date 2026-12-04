@@ -1,6 +1,6 @@
 // Command age-plugin-sym is the age plugin for the symmetric recipient of
 // package sym: it reads the passphrase from a file or the macOS keychain and
-// speaks age's plugin protocol. README.md describes the format.
+// speaks age's plugin protocol. Package sym documents the construction.
 package main
 
 import (
