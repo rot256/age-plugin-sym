@@ -22,10 +22,7 @@ Neither string is secret. The plugin reads the passphrase (any length; a single 
 ## As a Go library
 
 ```go
-p, err := sym.NewPassphrase(secret)
-if err != nil {
-	return err
-}
+p := sym.NewPassphrase(secret)
 defer p.Wipe()
 
 r, err := age.Decrypt(in, sym.NewIdentity(p))
