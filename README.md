@@ -14,10 +14,13 @@ age-plugin-sym recipient   # for .sops.yaml
 age-plugin-sym identity    # for SOPS_AGE_KEY
 ```
 
-Neither string is secret. The plugin reads the passphrase (any length; a single trailing newline is stripped) from exactly one of:
+Neither string is secret.
+`recipient` needs the passphrase and prints a recipient specific to it: encrypting to it with another passphrase fails.
+The plugin reads the passphrase (any length; a single trailing newline is stripped) from exactly one of:
 
 - `AGE_PLUGIN_SYM_PASSPHRASE_FILE`: a file.
-- `AGE_PLUGIN_SYM_KEYCHAIN_SERVICE`: a macOS login keychain item, created with `age-plugin-sym keychain-store SERVICE < file` so that only this binary can read it.
+- `AGE_PLUGIN_SYM_KEYCHAIN_SERVICE`: a macOS login keychain item, created with `age-plugin-sym keychain-store SERVICE < file`.
+  Other programs get a keychain prompt to read the item, but any program running as the user can still run the plugin.
 
 ## As a Go library
 

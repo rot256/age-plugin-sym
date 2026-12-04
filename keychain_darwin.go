@@ -6,7 +6,9 @@ package main
 // the data protection one). The plugin creates the item itself, so the
 // item's access list trusts this binary alone: any other program reading it
 // (security, a script, an agent running as the user) gets the "wants to
-// access your keychain" dialog instead of the secret.
+// access your keychain" dialog instead of the secret. That does not stop a
+// program running as the user from running the plugin, which unwraps for
+// any caller.
 
 /*
 #cgo LDFLAGS: -framework Security -framework CoreFoundation

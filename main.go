@@ -24,7 +24,8 @@ named by $` + keychainServiceEnv + ` or the file named by $` + passphraseFileEnv
                                            .sops.yaml); only that passphrase wraps to it
   age-plugin-sym identity                  print the identity (for sops: SOPS_AGE_KEY)
   age-plugin-sym keychain-store SERVICE    store the passphrase read from stdin in the
-                                           login keychain; only this binary may read it
+                                           login keychain; other programs get a prompt to
+                                           read it, but can still run this plugin
 `
 
 func main() {
@@ -97,7 +98,8 @@ func newIdentity(data []byte) (*sym.Identity, error) {
 }
 
 // keychainStoreFrom reads the passphrase from r, creates the keychain item
-// (this binary becomes its only trusted application) and reads it back.
+// (this binary becomes its only trusted application, so other programs get
+// a prompt to read it) and reads it back.
 func keychainStoreFrom(service string, r io.Reader) error {
 	line, err := readSecret(r)
 	if err != nil {
@@ -115,6 +117,6 @@ func keychainStoreFrom(service string, r io.Reader) error {
 	if subtle.ConstantTimeCompare(back, line) != 1 {
 		return errors.New("stored, but it reads back different")
 	}
-	fmt.Fprintf(os.Stderr, "stored in the login keychain as %q (only this binary may read it)\n", service)
+	fmt.Fprintf(os.Stderr, "stored in the login keychain as %q (other programs get a prompt to read it)\n", service)
 	return nil
 }
