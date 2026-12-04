@@ -1,0 +1,8 @@
+{
+  "passphrase": "0123456789abcdef0123456789abcdef-test-passphrase",
+  "salt_hex": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+  "argon2i_hex": "1dc8a866ab90b13a951ad1744229ab95fe2456b7331db36d8a2135967215ab7a",
+  "check_hex": "3ab86d8c53cb7d125b33bfabdec7649ac798dda569865bfd091cf747c2833bae",
+  "recipient_data_hex": "02808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f3ab86d8c53cb7d125b33bfabdec7649ac798dda569865bfd091cf747c2833bae",
+  "recipient": "age1sym1q2qgrq5rsjzcdpug3x9ghryd368epyvjjw2ft95hnzve4xuunk0f7w4cdkx98jmazfdn80atmmrkfxk8nrw626vxt07sj88hglpgxwawf0t7lv"
+}

@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"filippo.io/age"
+	"filippo.io/age/plugin"
 )
 
 // -golden-create writes golden files that do not exist yet. It never
@@ -127,6 +128,72 @@ func TestGoldenKnownAnswer(t *testing.T) {
 	}
 	if !strings.HasSuffix(ka.Body, knownAnswerSealedV1) {
 		t.Fatal("known-answer.json and TestKnownAnswerV1 disagree")
+	}
+}
+
+// recipientV2Answer is testdata/recipient-v2.json: version 2 recipient data
+// with every input fixed, for other implementations to check against.
+type recipientV2Answer struct {
+	Passphrase    string `json:"passphrase"`
+	Salt          string `json:"salt_hex"`
+	Argon2i       string `json:"argon2i_hex"`
+	Check         string `json:"check_hex"`
+	RecipientData string `json:"recipient_data_hex"`
+	Recipient     string `json:"recipient"`
+}
+
+func TestGoldenRecipientV2(t *testing.T) {
+	path := filepath.Join("testdata", "recipient-v2.json")
+	var s salt
+	for i := range s {
+		s[i] = 0x80 + byte(i)
+	}
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		if !*goldenCreate {
+			t.Fatalf("%s missing; run go test -run TestGoldenRecipientV2 -golden-create once", path)
+		}
+		data := recipientDataWithSalt([]byte(testPassphrase), s)
+		b, err := json.MarshalIndent(recipientV2Answer{
+			Passphrase:    testPassphrase,
+			Salt:          hex.EncodeToString(s[:]),
+			Argon2i:       hex.EncodeToString(version1.kek([]byte(testPassphrase), s)),
+			Check:         hex.EncodeToString(data[1+saltLen:]),
+			RecipientData: hex.EncodeToString(data),
+			Recipient:     plugin.EncodeRecipient(PluginName, data),
+		}, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, path, string(b)+"\n")
+	}
+
+	var ka recipientV2Answer
+	if err := json.Unmarshal([]byte(readFile(t, path)), &ka); err != nil {
+		t.Fatal(err)
+	}
+	salt, data := mustHex(t, ka.Salt), mustHex(t, ka.RecipientData)
+	if len(salt) != len(s) {
+		t.Fatalf("salt is %d bytes", len(salt))
+	}
+	copy(s[:], salt)
+	if got := hex.EncodeToString(version1.kek([]byte(ka.Passphrase), s)); got != ka.Argon2i {
+		t.Fatalf("Argon2i output changed:\n got %s\nwant %s", got, ka.Argon2i)
+	}
+	check := passphraseCheck([]byte(ka.Passphrase), s)
+	if got := hex.EncodeToString(check[:]); got != ka.Check {
+		t.Fatalf("check changed:\n got %s\nwant %s", got, ka.Check)
+	}
+	if got := recipientDataWithSalt([]byte(ka.Passphrase), s); !bytes.Equal(got, data) {
+		t.Fatalf("recipient data changed:\n got %x\nwant %s", got, ka.RecipientData)
+	}
+	if got := plugin.EncodeRecipient(PluginName, data); got != ka.Recipient {
+		t.Fatalf("recipient string changed:\n got %s\nwant %s", got, ka.Recipient)
+	}
+	if err := CheckRecipientData(data, NewPassphrase([]byte(ka.Passphrase))); err != nil {
+		t.Fatalf("right passphrase: %v", err)
+	}
+	if err := CheckRecipientData(data, NewPassphrase([]byte(ka.Passphrase+"x"))); !errors.Is(err, ErrWrongPassphrase) {
+		t.Fatalf("wrong passphrase: got %v, want ErrWrongPassphrase", err)
 	}
 }
 

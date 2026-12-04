@@ -20,7 +20,8 @@ import (
 const usage = `age-plugin-sym: a symmetric age recipient (passphrase in the keychain item
 named by $` + keychainServiceEnv + ` or the file named by $` + passphraseFileEnv + `)
 
-  age-plugin-sym recipient                 print the recipient (for .sops.yaml)
+  age-plugin-sym recipient                 print a recipient for the passphrase (for
+                                           .sops.yaml); only that passphrase wraps to it
   age-plugin-sym identity                  print the identity (for sops: SOPS_AGE_KEY)
   age-plugin-sym keychain-store SERVICE    store the passphrase read from stdin in the
                                            login keychain; only this binary may read it
@@ -51,7 +52,7 @@ var errUsage = errors.New("usage")
 func command(args []string) error {
 	switch {
 	case len(args) == 1 && args[0] == "recipient":
-		fmt.Println(plugin.EncodeRecipient(sym.PluginName, []byte(sym.RecipientData)))
+		return printRecipient()
 	case len(args) == 1 && args[0] == "identity":
 		fmt.Println(plugin.EncodeIdentity(sym.PluginName, []byte(sym.RecipientData)))
 	case len(args) == 2 && args[0] == "keychain-store":
@@ -63,29 +64,29 @@ func command(args []string) error {
 	return nil
 }
 
-// recipient reads the passphrase for every wrap: the recipient string holds
-// no secret, and the passphrase is in memory only while it is used.
-type recipient struct{}
-
-func newRecipient(data []byte) (*recipient, error) {
-	if string(data) != sym.RecipientData {
-		return nil, errors.New("unsupported sym recipient")
-	}
-	return &recipient{}, nil
-}
-
-func (r *recipient) Wrap(fileKey []byte) ([]*age.Stanza, error) {
-	s, _, err := r.WrapWithLabels(fileKey)
-	return s, err
-}
-
-func (r *recipient) WrapWithLabels(fileKey []byte) ([]*age.Stanza, []string, error) {
+// printRecipient prints a version 2 recipient for the configured passphrase:
+// wrapping to it with another passphrase fails, and a new passphrase gives a
+// new recipient.
+func printRecipient() error {
 	p, err := readPassphrase()
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
 	defer p.Wipe()
-	return sym.NewRecipient(p).WrapWithLabels(fileKey)
+	data, err := sym.NewRecipientData(p)
+	if err != nil {
+		return err
+	}
+	fmt.Println(plugin.EncodeRecipient(sym.PluginName, data))
+	return nil
+}
+
+// newRecipient reads the passphrase for every wrap, and checks it against a
+// version 2 recipient: the recipient string holds no secret, and the
+// passphrase is in memory only while it is used. Version 1 recipients
+// (sym.RecipientData) are accepted without a check.
+func newRecipient(data []byte) (*sym.Recipient, error) {
+	return sym.NewRecipientFunc(data, readPassphrase)
 }
 
 func newIdentity(data []byte) (*sym.Identity, error) {

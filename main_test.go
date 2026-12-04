@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"filippo.io/age"
@@ -92,12 +91,49 @@ func TestPluginIdentityWithoutSymStanza(t *testing.T) {
 	}
 }
 
-func TestRecipientAndIdentityStrings(t *testing.T) {
-	data := []byte(sym.RecipientData)
-	if r := plugin.EncodeRecipient(sym.PluginName, data); !strings.HasPrefix(r, "age1sym1") {
-		t.Errorf("recipient %q", r)
+// A version 2 recipient wraps under its own passphrase only; a version 1
+// recipient under whatever passphrase is configured.
+func TestPluginRecipientV2(t *testing.T) {
+	data, err := sym.NewRecipientData(sym.NewPassphrase([]byte(testPassphrase)))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if i := plugin.EncodeIdentity(sym.PluginName, data); !strings.HasPrefix(i, "AGE-PLUGIN-SYM-1") {
+	r, err := newRecipient(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	usePassphrase(t, testPassphrase+"\n")
+	stanzas, err := r.Wrap(testFileKey)
+	if err != nil {
+		t.Fatalf("right passphrase: %v", err)
+	}
+	id, err := newIdentity([]byte(sym.RecipientData))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := id.Unwrap(stanzas); err != nil || !bytes.Equal(got, testFileKey) {
+		t.Fatalf("round trip: %v", err)
+	}
+	usePassphrase(t, otherPassphrase+"\n")
+	if _, err := r.Wrap(testFileKey); !errors.Is(err, sym.ErrWrongPassphrase) {
+		t.Fatalf("wrong passphrase: got %v, want sym.ErrWrongPassphrase", err)
+	}
+	v1, err := newRecipient([]byte(sym.RecipientData))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v1.Wrap(testFileKey); err != nil {
+		t.Fatalf("version 1 recipient: %v", err)
+	}
+}
+
+func TestRecipientAndIdentityStrings(t *testing.T) {
+	// these strings are in every .sops.yaml and sops file written so far
+	data := []byte(sym.RecipientData)
+	if r := plugin.EncodeRecipient(sym.PluginName, data); r != "age1sym1qyzq5qt4" {
+		t.Errorf("version 1 recipient %q", r)
+	}
+	if i := plugin.EncodeIdentity(sym.PluginName, data); i != "AGE-PLUGIN-SYM-1QYPFN9MY" {
 		t.Errorf("identity %q", i)
 	}
 	if _, err := newRecipient([]byte{2}); err == nil {

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"filippo.io/age"
@@ -13,15 +14,24 @@ import (
 	"github.com/rot256/age-plugin-sym/sym"
 )
 
-// The built binary, driven by age's own plugin client: recipient-v1 and
-// identity-v1 state machines, labels and error mapping end to end.
-func TestPluginProtocol(t *testing.T) {
-	bin := t.TempDir()
-	build := exec.Command("go", "build", "-o", filepath.Join(bin, "age-plugin-"+sym.PluginName), ".")
+// buildPlugin builds the binary into a temporary directory on PATH, where
+// age's plugin client looks for it, and returns its path.
+func buildPlugin(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "age-plugin-"+sym.PluginName)
+	build := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return bin
+}
+
+// The built binary, driven by age's own plugin client: recipient-v1 and
+// identity-v1 state machines, labels and error mapping end to end.
+func TestPluginProtocol(t *testing.T) {
+	buildPlugin(t)
 	ui := &plugin.ClientUI{
 		DisplayMessage: func(name, message string) error { t.Log(name, message); return nil },
 	}
@@ -75,12 +85,7 @@ func TestPluginProtocol(t *testing.T) {
 // The plugin binary opens the golden files in sym/testdata/v1, which pin what
 // earlier releases wrote.
 func TestPluginGoldenFiles(t *testing.T) {
-	bin := t.TempDir()
-	build := exec.Command("go", "build", "-o", filepath.Join(bin, "age-plugin-"+sym.PluginName), ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	buildPlugin(t)
 	ui := &plugin.ClientUI{
 		DisplayMessage: func(name, message string) error { t.Log(name, message); return nil },
 	}
@@ -115,5 +120,72 @@ func TestPluginGoldenFiles(t *testing.T) {
 		if got, err := io.ReadAll(dec); err != nil || !bytes.Equal(got, want) {
 			t.Fatalf("%s: does not decrypt to its .txt: %v", path, err)
 		}
+	}
+}
+
+// The recipient command prints a version 2 recipient for the configured
+// passphrase; through age's plugin client, only that passphrase wraps to it,
+// while the version 1 recipient takes any.
+func TestPluginRecipientV2Protocol(t *testing.T) {
+	bin := buildPlugin(t)
+	printRecipient := func() string {
+		t.Helper()
+		out, err := exec.Command(bin, "recipient").Output()
+		if err != nil {
+			t.Fatalf("age-plugin-sym recipient: %v", err)
+		}
+		return strings.TrimSuffix(string(out), "\n")
+	}
+	ui := &plugin.ClientUI{
+		DisplayMessage: func(name, message string) error { t.Log(name, message); return nil },
+	}
+	encrypt := func(recipient string) ([]byte, error) {
+		t.Helper()
+		r, err := plugin.NewRecipient(recipient, ui)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ct bytes.Buffer
+		w, err := age.Encrypt(&ct, r)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := io.WriteString(w, "a sops data key share"); err != nil {
+			return nil, err
+		}
+		return ct.Bytes(), w.Close()
+	}
+
+	usePassphrase(t, testPassphrase+"\n")
+	recipient := printRecipient()
+	if !strings.HasPrefix(recipient, "age1sym1") || recipient == "age1sym1qyzq5qt4" {
+		t.Fatalf("recipient %q", recipient)
+	}
+	if again := printRecipient(); again == recipient {
+		t.Fatal("two recipients for one passphrase are the same: no fresh salt")
+	}
+	ct, err := encrypt(recipient)
+	if err != nil {
+		t.Fatalf("right passphrase: %v", err)
+	}
+	id, err := plugin.NewIdentity(plugin.EncodeIdentity(sym.PluginName, []byte(sym.RecipientData)), ui)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := age.Decrypt(bytes.NewReader(ct), id); err != nil {
+		t.Fatalf("decrypt: %v", err)
+	}
+
+	usePassphrase(t, otherPassphrase+"\n")
+	if _, err := encrypt(recipient); err == nil || !strings.Contains(err.Error(), "does not match the recipient") {
+		t.Fatalf("wrong passphrase: got %v, want a mismatch error", err)
+	}
+	if _, err := encrypt("age1sym1qyzq5qt4"); err != nil {
+		t.Fatalf("version 1 recipient: %v", err)
+	}
+
+	t.Setenv(passphraseFileEnv, "")
+	if out, err := exec.Command(bin, "recipient").Output(); err == nil {
+		t.Fatalf("recipient without a passphrase source: %q", out)
 	}
 }

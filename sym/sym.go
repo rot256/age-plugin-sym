@@ -23,8 +23,10 @@ const (
 	PluginName = "sym"
 	// StanzaType names sym stanzas in an age header.
 	StanzaType = "sym"
-	// RecipientData is the payload of the plugin's recipient and identity
-	// strings: the version byte. Neither carries a secret.
+	// RecipientData is the payload of the identity string and of version 1
+	// recipient strings: the version byte alone. A version 1 recipient names
+	// no passphrase; NewRecipientData makes a version 2 one that does.
+	// Neither carries a secret.
 	RecipientData = "\x01"
 )
 
@@ -184,7 +186,11 @@ func unwrap(secret []byte, w wrappedKey) ([]byte, error) {
 // Recipient wraps file keys under a passphrase. Its stanzas carry the
 // "postquantum" label (see age.RecipientWithLabels), so age lets it share a
 // file only with other post-quantum recipients.
-type Recipient struct{ p *Passphrase }
+type Recipient struct {
+	p     *Passphrase
+	get   func() (*Passphrase, error)
+	check recipientCheck
+}
 
 var _ age.RecipientWithLabels = (*Recipient)(nil)
 
@@ -192,14 +198,41 @@ var _ age.RecipientWithLabels = (*Recipient)(nil)
 // and wipes it once done with the recipient.
 func NewRecipient(p *Passphrase) *Recipient { return &Recipient{p: p} }
 
+// NewRecipientFunc returns a recipient for recipient data (RecipientData or
+// from NewRecipientData) that calls get for every wrap and wipes the
+// passphrase after it. For version 2 data, a passphrase other than the one
+// the data was made from is refused with ErrWrongPassphrase before anything
+// is wrapped. Malformed data is an error here, before get is called.
+func NewRecipientFunc(data []byte, get func() (*Passphrase, error)) (*Recipient, error) {
+	c, err := parseRecipientData(data)
+	if err != nil {
+		return nil, err
+	}
+	return &Recipient{get: get, check: c}, nil
+}
+
 func (r *Recipient) Wrap(fileKey []byte) ([]*age.Stanza, error) {
 	s, _, err := r.WrapWithLabels(fileKey)
 	return s, err
 }
 
 func (r *Recipient) WrapWithLabels(fileKey []byte) ([]*age.Stanza, []string, error) {
-	secret, err := r.p.secret()
+	if len(fileKey) != fileKeyLen {
+		return nil, nil, fmt.Errorf("file key must be %d bytes", fileKeyLen)
+	}
+	p := r.p
+	if r.get != nil {
+		var err error
+		if p, err = r.get(); err != nil {
+			return nil, nil, err
+		}
+		defer p.Wipe()
+	}
+	secret, err := p.secret()
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := r.check.verify(secret); err != nil {
 		return nil, nil, err
 	}
 	s, err := wrap(version1, secret, fileKey)
