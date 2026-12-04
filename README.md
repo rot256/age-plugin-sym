@@ -14,8 +14,8 @@ age-plugin-sym recipient   # for .sops.yaml
 age-plugin-sym identity    # for SOPS_AGE_KEY
 ```
 
-Neither string is secret.
 `recipient` needs the passphrase and prints a recipient specific to it: encrypting to it with another passphrase fails.
+Neither string holds the passphrase, but the recipient, like a file encrypted to it, lets anyone test guesses at it: use a random passphrase.
 The plugin reads the passphrase (any length; a single trailing newline is stripped) from exactly one of:
 
 - `AGE_PLUGIN_SYM_PASSPHRASE_FILE`: a file, by absolute path.
