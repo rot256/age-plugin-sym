@@ -50,3 +50,25 @@ func TestKeychainRoundTrip(t *testing.T) {
 		t.Fatal("item still there after delete")
 	}
 }
+
+// The empty passphrase (empty input, or a single newline) is stored as an
+// item with empty data and read back as such.
+func TestKeychainEmptyPassphrase(t *testing.T) {
+	if os.Getenv("AGE_PLUGIN_SYM_KEYCHAIN_TEST") != "1" {
+		t.Skip("set AGE_PLUGIN_SYM_KEYCHAIN_TEST=1 to touch the login keychain")
+	}
+	for _, input := range []string{"", "\n"} {
+		service := fmt.Sprintf("age-plugin-sym-test-empty-%d", time.Now().UnixNano())
+		t.Cleanup(func() { _ = keychainDelete(service) })
+		if err := keychainStoreFrom(service, strings.NewReader(input)); err != nil {
+			t.Fatalf("%q: %v", input, err)
+		}
+		back, err := keychainRead(service)
+		if err != nil || len(back) != 0 {
+			t.Fatalf("%q: read back %d bytes: %v", input, len(back), err)
+		}
+		if err := keychainDelete(service); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

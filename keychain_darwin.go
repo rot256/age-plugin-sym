@@ -101,20 +101,30 @@ func keychainRead(service string) ([]byte, error) {
 	if st := C.sym_read(cs, ca, &data); st != C.errSecSuccess {
 		return nil, keychainError("read", st)
 	}
+	if data == 0 {
+		// no data: the empty passphrase
+		return []byte{}, nil
+	}
 	defer C.CFRelease(C.CFTypeRef(data))
 	n := int(C.CFDataGetLength(data))
 	out := make([]byte, n)
+	// for empty data the pointer may be NULL, and unsafe.Slice(nil, 0) is nil
 	copy(out, unsafe.Slice((*byte)(unsafe.Pointer(C.CFDataGetBytePtr(data))), n))
 	return out, nil
 }
 
 // keychainStore creates the item; it refuses to replace an existing one.
+// The empty passphrase is an item with empty data.
 func keychainStore(service string, secret []byte) error {
 	cs, ca, cl := C.CString(service), C.CString(keychainAccount), C.CString(keychainLabel)
 	defer C.free(unsafe.Pointer(cs))
 	defer C.free(unsafe.Pointer(ca))
 	defer C.free(unsafe.Pointer(cl))
-	if st := C.sym_add(cs, ca, cl, (*C.UInt8)(unsafe.Pointer(&secret[0])), C.CFIndex(len(secret))); st != C.errSecSuccess {
+	// unsafe.SliceData, not &secret[0], which panics on an empty secret;
+	// CFDataCreate copies len(secret) bytes, none for an empty one (and
+	// accepts NULL then)
+	data := (*C.UInt8)(unsafe.Pointer(unsafe.SliceData(secret)))
+	if st := C.sym_add(cs, ca, cl, data, C.CFIndex(len(secret))); st != C.errSecSuccess {
 		return keychainError("store", st)
 	}
 	return nil
