@@ -1,4 +1,4 @@
-module github.com/rot256/infra/tools/age-plugin-sym
+module github.com/rot256/age-plugin-sym
 
 go 1.26.0
 
